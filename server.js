@@ -519,7 +519,8 @@ app.post('/internal/mail-intake', express.raw({ type: () => true, limit: '2mb' }
       afterCreate: onIntakeGuestCreated,
       groupId: GROUP1, // mail for other groups needs its own mailbox/link; until then every letter is group 1's
       autoRegister: () => db.getGroupSetting(GROUP1, 'mail_intake_auto_register') === '1',
-      mode: () => db.getGroupSetting(GROUP1, 'mail_intake_mode'),
+      mode: () => (db.getGroupSetting(GROUP1, 'mail_mode') === 'battle' ? 'prod' : 'test'), // group setting test|battle
+      testPhone: () => db.getGroupSetting(GROUP1, 'mail_test_phone') || '',
       notifyPhone: () => groups.unconfirmedNotifyPhone(GROUP1), // manager = head of the hospitality team
       checkWhatsApp: (...a) => waFor(GROUP1).checkNumberExists(...a),
       sendSequence: (...a) => waFor(GROUP1).sendSequence(...a),
@@ -790,7 +791,7 @@ app.get('/api/settings', (req, res) => {
 
 // Address / Waze / Zoom moved to the group: writes of the old keys go there.
 const GROUP_SETTING_KEYS = { meeting_location: 'address', meeting_waze_url: 'waze_url', meeting_zoom_url: 'zoom_url', meeting_type: 'meeting_type' };
-const GROUP_STATE_KEYS = new Set(require('./services/groupsMigration').GROUP_SETTING_KEYS);
+const GROUP_STATE_KEYS = new Set(require('./services/groupsMigration').GROUP_SETTING_KEYS.filter(k => !['mail_intake_mode', 'mail_intake_notify_phone'].includes(k)));
 app.put('/api/settings', adminAuth, (req, res) => {
   const { key, value } = req.body;
   if (!key) return res.status(400).json({ error: 'key обязателен' });
@@ -799,6 +800,7 @@ app.put('/api/settings', adminAuth, (req, res) => {
     if (r.error) return res.status(400).json({ error: r.error });
     return res.json({ success: true });
   }
+  if (key === 'mail_mode' && !['test', 'battle'].includes(value)) return res.status(400).json({ error: 'mail_mode must be test or battle' });
   if (GROUP_STATE_KEYS.has(key)) { db.setGroupSetting(req.groupId, key, value ?? ''); return res.json({ success: true }); }
   return res.status(400).json({ error: `unknown setting key "${key}"` });
 });

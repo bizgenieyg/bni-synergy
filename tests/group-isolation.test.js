@@ -400,7 +400,7 @@ test('list-unmatched-inviters.js: counts, hints, and it writes nothing', () => {
 
 test('dashboard has no meeting-format / notifications / BNI Connect blocks; retired keys are gone from code', () => {
   const app = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
-  for (const s of ['unconfirmed_notify_phone', 'mail_intake_notify_phone', 'mail_intake_mode', 'bniLetters', 'modeTest', 'notifyFallbackHint', 'addressMovedHint'])
+  for (const s of ['unconfirmed_notify_phone', 'mail_intake_notify_phone', 'mail_intake_mode', 'notifyFallbackHint', 'addressMovedHint'])
     assert.ok(!app.includes(s), `App.tsx still has ${s}`);
   const bad = [];
   for (const f of codeFiles()) {
@@ -408,9 +408,28 @@ test('dashboard has no meeting-format / notifications / BNI Connect blocks; reti
     if (/mail_intake_notify_phone/.test(text) && !/DELETE FROM/.test(text)) bad.push(f);
   }
   assert.deepEqual(bad, []);
-  // the mail intake manager is the hospitality head; mode defaults to live
-  const mi = fs.readFileSync(path.join(ROOT, 'services/mailIntake.js'), 'utf8');
-  assert.match(mi, /deps\.mode\(\) === 'test' \? 'test' : 'prod'/);
-  assert.equal(mig.GROUP_SETTING_DEFAULTS.mail_intake_mode, 'prod');
+  // BNI Connect settings live in "Group settings", not on the dashboard
+  assert.match(app, /saveMail\('mail_mode'/);
+  const dash = app.slice(app.indexOf('function Dashboard'), app.indexOf('KPI Cards'));
+  assert.ok(!/bniLetters|mail_mode|mail_test_phone/.test(dash));
+  assert.ok(!/972523695741/.test(app));
+  assert.equal(mig.GROUP_SETTING_DEFAULTS.mail_mode, 'battle'); // new groups work live; group 1 keeps its stored value
   assert.ok(!mig.GROUP_SETTING_KEYS.includes('unconfirmed_notify_phone'));
+});
+
+test('old mail settings are renamed with their values (group 1 keeps live mode + test phone; default test only if unset)', () => {
+  const put = (k, v) => dbm.db.prepare('INSERT OR REPLACE INTO group_settings (group_id, key, value) VALUES (1, ?, ?)').run(k, v);
+  const get = k => (dbm.db.prepare("SELECT value FROM group_settings WHERE group_id = 1 AND key = ?").get(k) || {}).value;
+  put('mail_intake_mode', 'prod'); put('mail_intake_notify_phone', '972500000001');
+  dbm.db.prepare("DELETE FROM group_settings WHERE group_id = 1 AND key IN ('mail_mode', 'mail_test_phone')").run();
+  mig.renameMailSettings(dbm.db);
+  assert.equal(get('mail_mode'), 'battle');
+  assert.equal(get('mail_test_phone'), '972500000001');
+  assert.equal(get('mail_intake_mode'), undefined);
+  mig.renameMailSettings(dbm.db);                    // second run changes nothing
+  assert.equal(get('mail_mode'), 'battle');
+  dbm.db.prepare("DELETE FROM group_settings WHERE group_id = 1 AND key = 'mail_mode'").run();
+  mig.renameMailSettings(dbm.db);
+  assert.equal(get('mail_mode'), 'test');            // no stored value -> test
+  assert.equal(dbm.getGroupSetting(B, 'mail_mode'), 'battle'); // a new group works live from the start
 });

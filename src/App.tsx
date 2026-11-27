@@ -2693,7 +2693,21 @@ function GroupSettingsSection() {
   const dayNames = useMemo(() => Array.from({ length: 7 }, (_, i) =>
     ucFirst(new Intl.DateTimeFormat(i18n.language, { weekday: 'long' }).format(new Date(2023, 0, 1 + i)))), [i18n.language])
 
-  useEffect(() => { api('/api/group').then(r => r.json()).then(setG) }, [])
+  const [mailMode, setMailMode] = useState<'test' | 'battle'>('test')
+  const [mailTestPhone, setMailTestPhone] = useState('')
+  const [mailSaving, setMailSaving] = useState(false)
+  const saveMail = async (key: 'mail_mode' | 'mail_test_phone', value: string) => {
+    setMailSaving(true)
+    try { await api('/api/settings', { method: 'PUT', body: JSON.stringify({ key, value }) }) } finally { setMailSaving(false) }
+  }
+
+  useEffect(() => {
+    api('/api/group').then(r => r.json()).then(setG)
+    api('/api/settings').then(r => r.json()).then(cfg => {
+      setMailMode(cfg.mail_mode === 'battle' ? 'battle' : 'test')
+      setMailTestPhone(cfg.mail_test_phone || '')
+    })
+  }, [])
 
   if (!g) return <div className="flex justify-center py-16"><Loader2 className="animate-spin text-gray-400" /></div>
 
@@ -2791,6 +2805,33 @@ function GroupSettingsSection() {
           <input value={g.payment_amount ?? ''} inputMode="numeric" dir="ltr"
             onChange={e => set({ payment_amount: e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')) })} className={cn(input, LTR_INPUT)} />
         </div>
+      </div>
+
+      {/* BNI Connect letters: group settings mail_mode / mail_test_phone (admin-only for now; owner-only once roles exist) */}
+      <div className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
+        <p className="text-sm font-semibold text-gray-700 flex items-center gap-1.5">📩 {t('ui.bniLetters')}</p>
+        <div className="flex gap-2">
+          {(['test', 'battle'] as const).map(m => (
+            <button key={m}
+              onClick={async () => { setMailMode(m); await saveMail('mail_mode', m) }}
+              className={cn('flex-1 py-2 rounded-xl text-sm font-medium border',
+                mailMode === m ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300')}>
+              {m === 'test' ? t('ui.modeTest') : t('ui.modeProd')}
+            </button>
+          ))}
+        </div>
+        <div>
+          <label className={label}>{t('ui.mailTestPhone')}</label>
+          <div className="flex gap-2">
+            <input value={mailTestPhone} onChange={e => setMailTestPhone(e.target.value)} placeholder="972501234567" dir="ltr"
+              className={cn(input, LTR_INPUT)} />
+            <button onClick={() => saveMail('mail_test_phone', mailTestPhone)} disabled={mailSaving}
+              className="px-3 py-1.5 rounded-xl border border-gray-200 text-gray-500 hover:border-gray-300 text-sm disabled:opacity-50">
+              {mailSaving ? <Loader2 size={13} className="animate-spin" /> : '💾'}
+            </button>
+          </div>
+        </div>
+        <p className="text-xs text-gray-400">{t('ui.modeHint')}</p>
       </div>
 
       <div className="flex items-center gap-3">

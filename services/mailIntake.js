@@ -159,12 +159,14 @@ function serviceLine({ prefix, target, info }) {
  *   A: guest has a WhatsApp number  -> invitation to the guest
  *   B: no number in WhatsApp         -> two messages to the inviting member (ask to forward + invitation)
  *   C: inviter unknown / no phone    -> the same two messages to the manager, marked ⚠️
- * Mode `prod` (default); hidden group setting mail_intake_mode='test' sends everything to the manager instead. Mode `test` sends everything to the manager with a service line first.
+ * Mode `test` (default) sends everything to the group's test phone with a service line first; mode `prod` sends for real.
+ * The manager (branch C) is the head of the group's hospitality team; the test phone is the group's mail_test_phone.
  */
 async function sendInvitations(f, deps) {
   const { db } = deps;
-  const mode = deps.mode && deps.mode() === 'test' ? 'test' : 'prod';
+  const mode = deps.mode && deps.mode() === 'prod' ? 'prod' : 'test';
   const manager = (deps.notifyPhone && deps.notifyPhone()) || '';
+  const testPhone = (deps.testPhone && deps.testPhone()) || '';
 
   const { phone } = pickPhone(f.phones, db);
   const inviter = matchInviter(f.invitedBy, db.getActiveMembers(deps.groupId || 1).filter(m => m.name_he));
@@ -212,7 +214,7 @@ async function sendInvitations(f, deps) {
   if (mode === 'test') {
     const line = serviceLine({ prefix: '🧪 ТЕСТ', target: serviceTarget, info });
     texts = texts.map(t => `${line}\n${t}`);
-    to = manager; status = 'sent_test';
+    to = testPhone; status = 'sent_test';
   } else if (branch === 'C') {
     const line = serviceLine({ prefix: '⚠️ ПЕРЕШЛИТЕ ВРУЧНУЮ', target: serviceTarget, info });
     texts = texts.map(t => `${line}\n${t}`);
@@ -222,8 +224,9 @@ async function sendInvitations(f, deps) {
   }
 
   if (!to) {
-    console.error('[MailIntake] no manager phone configured for this group (no head of the hospitality team assigned): nothing sent');
-    return { status: 'send_failed', branch, reason: 'no manager phone configured', parsedJson };
+    const what = mode === 'test' ? 'test phone (mail_test_phone) is not set' : 'no head of the hospitality team assigned';
+    console.error(`[MailIntake] ${what} for this group: nothing sent`);
+    return { status: 'send_failed', branch, reason: what, parsedJson };
   }
   try {
     await deps.sendSequence(to, texts);

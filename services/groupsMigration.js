@@ -29,13 +29,14 @@ const GROUP_SETTING_KEYS = [
   'confirmation_sent_date', 'confirmation_sent_for',
   'confirmation_round1_for', 'confirmation_round1_date', 'confirmation_round2_for', 'confirmation_round2_date',
   'catalog_sent_for',
-  'mail_intake_auto_register', 'mail_intake_mode',
+  'mail_intake_auto_register', 'mail_mode', 'mail_test_phone',
+  'mail_intake_mode', 'mail_intake_notify_phone', // old names, renamed at startup (services/db.js)
 ];
 // Keys that became columns of `groups`.
 const GROUP_COLUMN_KEYS = { meeting_location: 'address', meeting_waze_url: 'waze_url', meeting_zoom_url: 'zoom_url', meeting_type: 'meeting_type' };
 // Defaults of a fresh group (no data copied from group 1).
 const GROUP_SETTING_DEFAULTS = {
-  voting_open: '0', mail_intake_auto_register: '0', mail_intake_mode: 'prod',
+  voting_open: '0', mail_intake_auto_register: '0', mail_mode: 'battle',
 };
 
 const hasTable = (db, t) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
@@ -186,6 +187,15 @@ function moveSettingsToGroup(db) {
   return moved;
 }
 
+// Old mail_intake_mode (prod|test) / mail_intake_notify_phone -> mail_mode (battle|test) / mail_test_phone.
+// Values are kept; group 1 gets `test` only when it has no value. Idempotent.
+function renameMailSettings(db) {
+  db.prepare("UPDATE OR IGNORE group_settings SET key = 'mail_test_phone' WHERE key = 'mail_intake_notify_phone'").run();
+  db.prepare("UPDATE OR IGNORE group_settings SET key = 'mail_mode', value = CASE value WHEN 'prod' THEN 'battle' ELSE value END WHERE key = 'mail_intake_mode'").run();
+  db.prepare("DELETE FROM group_settings WHERE key IN ('mail_intake_mode', 'mail_intake_notify_phone')").run();
+  db.prepare("INSERT OR IGNORE INTO group_settings (group_id, key, value) VALUES (?, 'mail_mode', 'test')").run(DEFAULT_GROUP_ID);
+}
+
 // Exact (trimmed) match of guests.invitedBy to members.name inside the guest's group.
 // Anything else stays NULL and is returned for the log. No fuzzy matching.
 function fillInvitedByIds(db) {
@@ -297,6 +307,6 @@ function seedPositionsFromFile(db, file, opts = {}) {
 }
 
 module.exports = {
-  DEFAULT_GROUP_ID, SCHEMA_VERSION, LEGACY_PAYBOX_LINK, GROUP_SETTING_KEYS, GROUP_SETTING_DEFAULTS, moveSettingsToGroup, runMigration, needsMigration, backupBeforeMigration,
+  DEFAULT_GROUP_ID, SCHEMA_VERSION, LEGACY_PAYBOX_LINK, GROUP_SETTING_KEYS, GROUP_SETTING_DEFAULTS, moveSettingsToGroup, renameMailSettings, runMigration, needsMigration, backupBeforeMigration,
   seedPositions, seedPositionsFromFile, fillInvitedByIds, hasColumn, hasTable,
 };

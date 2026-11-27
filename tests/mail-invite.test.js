@@ -14,7 +14,8 @@ const db = require('../services/db');
 const intake = require('../services/mailIntake');
 const { makeResolver, buildMail, bniHtml } = require('./helpers/mail');
 
-const MANAGER = '972523695741';
+const MANAGER = '972528191040';   // head of the hospitality team (branch C)
+const TESTER = '972523695741';    // group's mail_test_phone (test mode)
 const sent = [];                     // [to, texts[]]
 let mode = 'test';
 let failSend = false;
@@ -26,6 +27,7 @@ const deps = {
   nextMeetingDate: () => '19/10/26',
   mode: () => mode,
   notifyPhone: () => MANAGER,
+  testPhone: () => TESTER,
   isPast: d => d === '01/01/20',
   checkWhatsApp: async phone => existsFn(phone),
   sendSequence: async (to, texts) => { if (failSend) throw new Error('Session status is not as expected'); sent.push([to, texts]); },
@@ -56,7 +58,7 @@ test('A (test mode): guest has WhatsApp -> ONE message, to the manager, with the
   assert.equal(out.status, 'sent_test');
   assert.equal(out.branch, 'A');
   assert.equal(sent.length, 1);
-  assert.equal(last()[0], MANAGER);
+  assert.equal(last()[0], TESTER);
   assert.deepEqual(last()[1], ['🧪 ТЕСТ → гость | Гость | Пригласил: Артур Блаер\nINVITE:Test Guest:20/10/26']);
   const r = row('a1@test');
   assert.equal(r.status, 'sent_test');
@@ -67,7 +69,7 @@ test('A (test mode): guest has WhatsApp -> ONE message, to the manager, with the
 test('B (test mode): no phone in the letter -> two messages in order (request, invitation)', async () => {
   await run(await mail({ name: 'No Phone', phones: '(משרד), (נייד)' }, 'b1@test'));
   const [to, texts] = last();
-  assert.equal(to, MANAGER);
+  assert.equal(to, TESTER);
   assert.equal(texts.length, 2);
   const line = '🧪 ТЕСТ → участник Артур, 972501110001 | Гость | Пригласил: Артур Блаер';
   assert.deepEqual(texts, [`${line}\nREQ:Артур:No Phone`, `${line}\nINVITE:No Phone:20/10/26`]);
@@ -87,7 +89,7 @@ test('B: number not in WhatsApp (numberExists=false) and failed check both go to
 test('C: inviter not found, or found without phone -> two messages to the manager, flagged', async () => {
   await run(await mail({ name: 'Unknown Inviter', phones: '', invitedBy: 'מישהו לא ידוע' }, 'c1@test'));
   let [to, texts] = last();
-  assert.equal(to, MANAGER);
+  assert.equal(to, TESTER);
   assert.equal(texts.length, 2);
   assert.match(texts[0], /^🧪 ТЕСТ → участник מישהו לא ידוע \(не найден в списке ⚠️\) \| Гость \| Пригласил: מישהו לא ידוע ⚠️\n/);
 
