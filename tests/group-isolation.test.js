@@ -397,3 +397,20 @@ test('list-unmatched-inviters.js: counts, hints, and it writes nothing', () => {
   assert.match(r.stdout, /distinct spellings/);
   assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM guests WHERE invited_by_member_id IS NULL').get().c, nullBefore);   // nothing written
 });
+
+test('dashboard has no meeting-format / notifications / BNI Connect blocks; retired keys are gone from code', () => {
+  const app = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+  for (const s of ['unconfirmed_notify_phone', 'mail_intake_notify_phone', 'mail_intake_mode', 'bniLetters', 'modeTest', 'notifyFallbackHint', 'addressMovedHint'])
+    assert.ok(!app.includes(s), `App.tsx still has ${s}`);
+  const bad = [];
+  for (const f of codeFiles()) {
+    const text = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    if (/mail_intake_notify_phone/.test(text) && !/DELETE FROM/.test(text)) bad.push(f);
+  }
+  assert.deepEqual(bad, []);
+  // the mail intake manager is the hospitality head; mode defaults to live
+  const mi = fs.readFileSync(path.join(ROOT, 'services/mailIntake.js'), 'utf8');
+  assert.match(mi, /deps\.mode\(\) === 'test' \? 'test' : 'prod'/);
+  assert.equal(mig.GROUP_SETTING_DEFAULTS.mail_intake_mode, 'prod');
+  assert.ok(!mig.GROUP_SETTING_KEYS.includes('unconfirmed_notify_phone'));
+});

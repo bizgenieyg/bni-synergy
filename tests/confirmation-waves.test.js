@@ -25,6 +25,7 @@ const waves = createWaves({
   getTodayStr: () => today,
   formatMeetingDate: d => d,
   getNextMeeting: () => db.getGroupSetting(1, 'next_meeting_date'),
+  getNotifyPhone: () => '0501112233',
 });
 
 const add = (name, phone, extra = {}) => {
@@ -34,7 +35,6 @@ const add = (name, phone, extra = {}) => {
 };
 
 db.setGroupSetting(1, 'next_meeting_date', MEETING);
-db.setGroupSetting(1, 'unconfirmed_notify_phone', '0501112233');
 const a = add('Alice A', '0541000001');
 const b = add('Bob B', '0541000002', { confirmed: true });
 add('Carl C', '0541000003', { waEnabled: 0 });

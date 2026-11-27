@@ -967,6 +967,9 @@ const migrationResult = groupsMigration.runMigration(db, {
   backupsDir: process.env.BACKUP_DIR || path.join(dir, '..', 'backups'),
   backup: dbFileExisted,
 });
+// Retired keys (task 17c): recipients are derived from positions, the test number no longer exists.
+db.prepare("DELETE FROM group_settings WHERE key IN ('unconfirmed_notify_phone', 'mail_intake_notify_phone')").run();
+db.prepare("DELETE FROM settings WHERE key IN ('unconfirmed_notify_phone', 'mail_intake_notify_phone')").run();
 groupsMigration.seedPositionsFromFile(db, path.join(__dirname, '..', 'scripts', 'positions-he.json'));
 
 module.exports = {

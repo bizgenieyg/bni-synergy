@@ -170,7 +170,7 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
   }
 
   // Phone of the member who is head of a position with notify_unconfirmed=1 in this group.
-  // Falls back to the old `unconfirmed_notify_phone` setting (warning in the log).
+  // No fallback: with nobody assigned nothing is sent and a warning is logged.
   function unconfirmedNotifyPhone(groupId = DEFAULT_GROUP_ID) {
     const row = db.prepare(`
       SELECT m.phone FROM member_positions mp
@@ -179,18 +179,22 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
       WHERE p.group_id = ? AND m.group_id = ? AND p.notify_unconfirmed = 1 AND mp.is_head = 1 AND m.active = 1 AND TRIM(m.phone) != ''
       ORDER BY p.id, m.id LIMIT 1`).get(groupId, groupId);
     if (row) return row.phone;
-    const legacy = dbm.getGroupSetting(groupId, 'unconfirmed_notify_phone');
-    if (legacy) {
-      log(`[Groups] group ${groupId}: no head of a position with notify_unconfirmed, using the group's unconfirmed_notify_phone setting`);
-      return legacy;
-    }
-    log(`[Groups] group ${groupId}: nobody to notify about unconfirmed guests`);
+    log(`[Groups] group ${groupId}: no head of the hospitality team (position with notify_unconfirmed) assigned, nobody to notify`);
     return '';
+  }
+
+  function hasNotifyHead(groupId = DEFAULT_GROUP_ID) {
+    return !!db.prepare(`
+      SELECT 1 FROM member_positions mp
+      JOIN positions p ON p.id = mp.position_id
+      JOIN members m ON m.id = mp.member_id
+      WHERE p.group_id = ? AND m.group_id = ? AND p.notify_unconfirmed = 1 AND mp.is_head = 1 AND m.active = 1 AND TRIM(m.phone) != ''
+      LIMIT 1`).get(groupId, groupId);
   }
 
   return {
     getGroup, getGroupBySlug, listGroups, groupOfMember, updateGroup, createGroup, meetingTime, meetingDateFor, scheduleIsSet, publicGroup,
-    listPositions, memberPositionsMap, setMemberPositions, unconfirmedNotifyPhone,
+    listPositions, memberPositionsMap, setMemberPositions, unconfirmedNotifyPhone, hasNotifyHead,
   };
 }
 

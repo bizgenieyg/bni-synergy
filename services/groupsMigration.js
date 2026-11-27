@@ -29,13 +29,13 @@ const GROUP_SETTING_KEYS = [
   'confirmation_sent_date', 'confirmation_sent_for',
   'confirmation_round1_for', 'confirmation_round1_date', 'confirmation_round2_for', 'confirmation_round2_date',
   'catalog_sent_for',
-  'mail_intake_auto_register', 'mail_intake_mode', 'mail_intake_notify_phone', 'unconfirmed_notify_phone',
+  'mail_intake_auto_register', 'mail_intake_mode',
 ];
 // Keys that became columns of `groups`.
 const GROUP_COLUMN_KEYS = { meeting_location: 'address', meeting_waze_url: 'waze_url', meeting_zoom_url: 'zoom_url', meeting_type: 'meeting_type' };
 // Defaults of a fresh group (no data copied from group 1).
 const GROUP_SETTING_DEFAULTS = {
-  voting_open: '0', mail_intake_auto_register: '0', mail_intake_mode: 'test',
+  voting_open: '0', mail_intake_auto_register: '0', mail_intake_mode: 'prod',
 };
 
 const hasTable = (db, t) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);

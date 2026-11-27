@@ -56,7 +56,7 @@ function oldDb(file) {
   const s = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)');
   s.run('meeting_location', 'Rishon'); s.run('meeting_waze_url', 'https://waze.com/ul/x'); s.run('meeting_zoom_url', 'https://zoom.us/j/1');
   s.run('next_meeting_date', '30/11/26'); s.run('voting_open', '1'); s.run('meeting_type', 'zoom');
-  s.run('unconfirmed_notify_phone', '0501112233'); s.run('waha_last_problem:default', '{}');
+  s.run('waha_last_problem:default', '{}');
   db.prepare("INSERT INTO presentations (meeting_date, member_name, change_description, member_id) VALUES ('30/11/26', 'Анна', '', 1)").run();
   db.prepare("INSERT INTO meeting_stats (meeting_date, referrals) VALUES ('30/11/26', 3)").run();
   db.prepare("INSERT INTO group_value (meeting_date, member_id, member_name) VALUES ('30/11/26', 1, 'Анна')").run();
@@ -106,7 +106,6 @@ test('migration on a copy of an old DB: groups, group_id, inviter ids, backup; s
   const gs = k => (db.prepare('SELECT value FROM group_settings WHERE group_id = 1 AND key = ?').get(k) || {}).value;
   assert.equal(gs('next_meeting_date'), '30/11/26');
   assert.equal(gs('voting_open'), '1');
-  assert.equal(gs('unconfirmed_notify_phone'), '0501112233');
   const left = db.prepare('SELECT key FROM settings ORDER BY key').all().map(r => r.key);
   assert.deepEqual(left, ['waha_last_problem:default']); // only system state stays global
 
@@ -321,24 +320,26 @@ test('member positions: several per member, head flag, positions of another grou
   assert.deepEqual(groups.setMemberPositions(bid, []).positions, []);
 });
 
-test('unconfirmed-guests recipient: head of a position with notify_unconfirmed, else the old setting with a warning', () => {
+test('unconfirmed-guests recipient: head of the notifying position only, no fallback, warning when missing', () => {
   const bid = dbm.db.prepare("SELECT id FROM members WHERE name = 'Борис Петров' AND group_id = 1").get().id;
   const aid = dbm.db.prepare("SELECT id FROM members WHERE name = 'Анна Смирнова' AND group_id = 1").get().id;
   const [chair, vp] = groups.listPositions(1);
-  dbm.setGroupSetting(1, 'unconfirmed_notify_phone', '972509999999');
+  dbm.db.prepare("INSERT OR REPLACE INTO group_settings (group_id, key, value) VALUES (1, 'unconfirmed_notify_phone', '972509999999')").run();
   logs.length = 0;
-  assert.equal(groups.unconfirmedNotifyPhone(1), '972509999999'); // nobody assigned yet -> old setting
-  assert.ok(logs.some(l => l.includes('notify_unconfirmed')));
+  assert.equal(groups.unconfirmedNotifyPhone(1), ''); // nobody assigned: the old setting is NOT used
+  assert.equal(groups.hasNotifyHead(1), false);
+  assert.ok(logs.some(l => l.includes('hospitality')));
 
   groups.setMemberPositions(aid, [{ position_id: chair.id, is_head: 1 }]);                  // chair does not notify
   groups.setMemberPositions(bid, [{ position_id: vp.id, is_head: 0 }]);                     // notifies, but not head
-  assert.equal(groups.unconfirmedNotifyPhone(1), '972509999999');
+  assert.equal(groups.unconfirmedNotifyPhone(1), '');
   groups.setMemberPositions(bid, [{ position_id: vp.id, is_head: 1 }]);                     // head of the notifying position
   logs.length = 0;
   assert.equal(groups.unconfirmedNotifyPhone(1), '972502222222');
+  assert.equal(groups.hasNotifyHead(1), true);
   assert.equal(logs.length, 0);
   dbm.setMemberActive(bid, 0);                                                              // inactive head is skipped
-  assert.equal(groups.unconfirmedNotifyPhone(1), '972509999999');
+  assert.equal(groups.unconfirmedNotifyPhone(1), '');
   dbm.setMemberActive(bid, 1);
-  assert.equal(groups.unconfirmedNotifyPhone(2), ''); // another group never falls back to group 1's old setting
+  assert.equal(groups.unconfirmedNotifyPhone(2), '');
 });

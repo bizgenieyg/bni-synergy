@@ -159,11 +159,11 @@ function serviceLine({ prefix, target, info }) {
  *   A: guest has a WhatsApp number  -> invitation to the guest
  *   B: no number in WhatsApp         -> two messages to the inviting member (ask to forward + invitation)
  *   C: inviter unknown / no phone    -> the same two messages to the manager, marked ⚠️
- * Mode `test` (default) sends everything to the manager with a service line first.
+ * Mode `prod` (default); hidden group setting mail_intake_mode='test' sends everything to the manager instead. Mode `test` sends everything to the manager with a service line first.
  */
 async function sendInvitations(f, deps) {
   const { db } = deps;
-  const mode = deps.mode && deps.mode() === 'prod' ? 'prod' : 'test';
+  const mode = deps.mode && deps.mode() === 'test' ? 'test' : 'prod';
   const manager = (deps.notifyPhone && deps.notifyPhone()) || '';
 
   const { phone } = pickPhone(f.phones, db);
@@ -222,7 +222,7 @@ async function sendInvitations(f, deps) {
   }
 
   if (!to) {
-    console.error('[MailIntake] no manager phone configured for this group (mail_intake_notify_phone): nothing sent');
+    console.error('[MailIntake] no manager phone configured for this group (no head of the hospitality team assigned): nothing sent');
     return { status: 'send_failed', branch, reason: 'no manager phone configured', parsedJson };
   }
   try {

@@ -43,7 +43,7 @@ function createWaves({ db, whatsapp, buildConfirmationMessage, getTodayStr, form
       console.log(`[Cron] Список после волны ${round}: волна сегодня не проходила, пропускаем`);
       return;
     }
-    const phone = getNotifyPhone ? getNotifyPhone() : db.getGroupSetting(groupId, 'unconfirmed_notify_phone');
+    const phone = getNotifyPhone ? getNotifyPhone() : '';
     if (!phone) {
       console.log('[Cron] получатель списка не задан, пропускаем');
       return;

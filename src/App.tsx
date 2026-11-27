@@ -958,18 +958,6 @@ function Dashboard({ onInvite, onNavigate, nextMeeting, onNextMeetingChange }: {
   const [loading, setLoading] = useState(false)
   const [savingMeeting, setSavingMeeting] = useState(false)
   const [scheduleAuto, setScheduleAuto] = useState(false)
-  const [meetingType, setMeetingType] = useState<'offline' | 'zoom'>('offline')
-  const [unconfirmedNotifyPhone, setUnconfirmedNotifyPhone] = useState('')
-  const [mailMode, setMailMode] = useState<'test' | 'prod'>('test')
-  const [mailNotifyPhone, setMailNotifyPhone] = useState('')
-  const [savingMeetingField, setSavingMeetingField] = useState<string | null>(null)
-
-  const saveMeetingField = async (key: string, value: string) => {
-    setSavingMeetingField(key)
-    try {
-      await api('/api/settings', { method: 'PUT', body: JSON.stringify({ key, value }) })
-    } finally { setSavingMeetingField(null) }
-  }
 
   const saveMeeting = async (date: string) => {
     setSavingMeeting(true)
@@ -1000,10 +988,6 @@ function Dashboard({ onInvite, onNavigate, nextMeeting, onNextMeetingChange }: {
       setMemberCount(m.length)
       setGvTotal(gv?.total_amount || 0)
       setGv1on1(gv?.total_1on1 || 0)
-      if (cfg.meeting_type) setMeetingType(cfg.meeting_type as 'offline' | 'zoom')
-      if (cfg.unconfirmed_notify_phone) setUnconfirmedNotifyPhone(cfg.unconfirmed_notify_phone)
-      setMailMode(cfg.mail_intake_mode === 'prod' ? 'prod' : 'test')
-      if (cfg.mail_intake_notify_phone) setMailNotifyPhone(cfg.mail_intake_notify_phone)
       if (gc.date) api(`/api/guests?date=${gc.date}`).then(r => r.json()).then(g => setRecentGuests(g.slice(0, 5)))
     })
   }, [])
@@ -1080,69 +1064,6 @@ function Dashboard({ onInvite, onNavigate, nextMeeting, onNextMeetingChange }: {
           </>
         )}
         {savingMeeting && <Loader2 size={14} className="animate-spin text-gray-400" />}
-      </div>
-
-      {/* Meeting Settings */}
-      <div className="bg-white rounded-2xl px-5 py-4 shadow-sm">
-        <p className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-1.5">🏢 {t('ui.meetingFormat')}</p>
-        <div className="flex gap-2 mb-3">
-          {(['offline', 'zoom'] as const).map(type => (
-            <button key={type}
-              onClick={() => { setMeetingType(type); saveMeetingField('meeting_type', type) }}
-              className={cn('px-4 py-1.5 rounded-xl text-sm font-medium border transition-colors',
-                meetingType === type
-                  ? 'border-red-400 text-white'
-                  : 'border-gray-200 text-gray-600 hover:border-gray-300')}
-              style={meetingType === type ? { background: RED } : {}}>
-              {type === 'offline' ? t('ui.offline') : 'Zoom'}
-            </button>
-          ))}
-        </div>
-        <button onClick={() => onNavigate('group-settings')} className="text-xs text-red-500 hover:underline">
-          {t('ui.addressMovedHint')}
-        </button>
-      </div>
-
-      {/* Notifications Settings */}
-      <div className="bg-white rounded-2xl px-5 py-4 shadow-sm">
-        <p className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-1.5">🔔 {t('ui.notifications')}</p>
-        <div className="flex gap-2">
-          <input value={unconfirmedNotifyPhone} onChange={e => setUnconfirmedNotifyPhone(e.target.value)}
-            placeholder="972501234567" dir="ltr"
-            className={cn('flex-1 border border-gray-200 rounded-xl px-3 py-1.5 text-sm focus:outline-none focus:border-red-400', LTR_INPUT)} />
-          <button onClick={() => saveMeetingField('unconfirmed_notify_phone', unconfirmedNotifyPhone)}
-            disabled={savingMeetingField === 'unconfirmed_notify_phone'}
-            className="px-3 py-1.5 rounded-xl border border-gray-200 text-gray-500 hover:border-gray-300 text-sm disabled:opacity-50">
-            {savingMeetingField === 'unconfirmed_notify_phone' ? <Loader2 size={13} className="animate-spin" /> : '💾'}
-          </button>
-        </div>
-        <p className="text-xs text-gray-400 mt-1.5">{t('ui.notifyUnconfirmed')} {t('ui.notifyFallbackHint')}</p>
-      </div>
-
-      {/* BNI Connect letters */}
-      <div className="bg-white rounded-2xl px-5 py-4 shadow-sm">
-        <p className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-1.5">📩 {t('ui.bniLetters')}</p>
-        <div className="flex gap-2 mb-3">
-          {(['test', 'prod'] as const).map(m => (
-            <button key={m}
-              onClick={async () => { setMailMode(m); await saveMeetingField('mail_intake_mode', m) }}
-              className={cn('flex-1 py-2 rounded-xl text-sm font-medium border',
-                mailMode === m ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300')}>
-              {m === 'test' ? t('ui.modeTest') : t('ui.modeProd')}
-            </button>
-          ))}
-        </div>
-        <div className="flex gap-2">
-          <input value={mailNotifyPhone} onChange={e => setMailNotifyPhone(e.target.value)}
-            placeholder="972501234567" dir="ltr"
-            className={cn('flex-1 border border-gray-200 rounded-xl px-3 py-1.5 text-sm focus:outline-none focus:border-red-400', LTR_INPUT)} />
-          <button onClick={() => saveMeetingField('mail_intake_notify_phone', mailNotifyPhone)}
-            disabled={savingMeetingField === 'mail_intake_notify_phone'}
-            className="px-3 py-1.5 rounded-xl border border-gray-200 text-gray-500 hover:border-gray-300 text-sm disabled:opacity-50">
-            {savingMeetingField === 'mail_intake_notify_phone' ? <Loader2 size={13} className="animate-spin" /> : '💾'}
-          </button>
-        </div>
-        <p className="text-xs text-gray-400 mt-1.5">{t('ui.modeHint')}</p>
       </div>
 
       {/* KPI Cards */}
@@ -2761,7 +2682,7 @@ interface GroupInfo {
   id: number; name: string; address: string; waze_url: string; zoom_url: string; payment_url: string
   payment_amount: number | null; meeting_weekday: number | null; meeting_time: string | null
   meeting_type: 'offline' | 'zoom'; default_language: 'ru' | 'en' | 'he'; facebook_url: string
-  next_meeting: string; schedule_set: boolean
+  next_meeting: string; schedule_set: boolean; notify_head_missing?: boolean
 }
 
 function GroupSettingsSection() {
@@ -2796,6 +2717,9 @@ function GroupSettingsSection() {
   return (
     <div className="space-y-5 max-w-2xl">
       <h1 className="text-2xl font-bold text-gray-900">{t('ui.groupSettings')}</h1>
+      {g.notify_head_missing && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl px-4 py-3 text-sm">⚠️ {t('ui.noHospitalityHead')}</div>
+      )}
 
       <div className="bg-white rounded-2xl p-5 shadow-sm space-y-4">
         <div>

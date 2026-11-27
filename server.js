@@ -520,7 +520,7 @@ app.post('/internal/mail-intake', express.raw({ type: () => true, limit: '2mb' }
       groupId: GROUP1, // mail for other groups needs its own mailbox/link; until then every letter is group 1's
       autoRegister: () => db.getGroupSetting(GROUP1, 'mail_intake_auto_register') === '1',
       mode: () => db.getGroupSetting(GROUP1, 'mail_intake_mode'),
-      notifyPhone: () => db.getGroupSetting(GROUP1, 'mail_intake_notify_phone') || '',
+      notifyPhone: () => groups.unconfirmedNotifyPhone(GROUP1), // manager = head of the hospitality team
       checkWhatsApp: (...a) => waFor(GROUP1).checkNumberExists(...a),
       sendSequence: (...a) => waFor(GROUP1).sendSequence(...a),
       isPast: isMeetingInPast,
@@ -809,7 +809,7 @@ app.get('/api/group', (req, res) => {
   const g = groups.getGroup(req.groupId);
   if (!g) return res.status(404).json({ error: 'group not found' });
   const { waha_session, ...rest } = g;
-  res.json({ ...rest, waha_session, next_meeting: meetingDateFor(req.groupId), schedule_set: groups.scheduleIsSet(req.groupId) });
+  res.json({ ...rest, waha_session, next_meeting: meetingDateFor(req.groupId), schedule_set: groups.scheduleIsSet(req.groupId), notify_head_missing: !groups.hasNotifyHead(req.groupId) });
 });
 
 app.put('/api/group', (req, res) => {
