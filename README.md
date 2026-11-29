@@ -122,7 +122,7 @@ WAHA_SESSION=bni-synergy
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Service account email |
 | `GOOGLE_PRIVATE_KEY` | Private key from service account JSON |
 | `WAHA_URL` | WAHA server URL (default: `http://localhost:3001`) |
-| `MAIL_INTAKE_TEST_PHONE` | Optional. If set, BNI Connect letters go in test mode: every message goes to this number with a service line (group 1 only). Unset = live for all groups |
+| `MAIL_INTAKE_TEST_PHONE` | Phone that receives BNI Connect letter messages for groups with `groups.test_mode = 1` (group 1 only, no UI): both messages go there with a service line. Groups with `test_mode = 0` are live |
 | `WAHA_SESSION` | WAHA session name (default: `default`) |
 | `DB_PATH` | SQLite file path (default: `./data/guests.db`) |
 
@@ -209,3 +209,12 @@ strip non-digits → if starts with 0, replace with 972 → append @c.us
 
 "054-776-1466" → "0547761466" → "9720547761466"@c.us
 ```
+
+
+## BNI Connect letters (task 17d)
+
+- The letter names the group in the sentence "… במפגש קבוצת <name> בתאריך <date>" and the inviter in the table row "הוזמן על ידי". The group is found by the name (field **Group name in letters** in Group settings, several variants separated by commas, Hebrew and/or Latin) and the inviter must be a member of that same group.
+- Anything that does not fit (unknown/ambiguous name, group not active, inviter not in that group) waits in the admin section **Needs review**. Nothing is guessed. A letter with no group name at all (old format) is group 1.
+- When the guest is created, the inviter gets two WhatsApp messages: a notice and the invitation to forward as is. The guest is never written to by the letter.
+- A guest gets automatic messages only after he ticked the consent box in the guest form (`consent_at`). The check is in one place (`services/whatsapp.js`).
+- A group is `draft` after `scripts/create-group.js`; only `active` groups receive letters and automatic messages: `node scripts/set-group-status.js <id> active`.

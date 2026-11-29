@@ -304,7 +304,7 @@
           <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;font-size:13px;font-weight:400;line-height:1.5">
             <input type="checkbox" id="waConsent"
                    style="width:18px;height:18px;margin-top:2px;flex-shrink:0;accent-color:var(--red)" />
-            <span>✅ Я согласен(на) получать сообщения в WhatsApp в течение ближайшей недели</span>
+            <span data-i18n="Я согласен(на) получать несколько сообщений в WhatsApp: напоминания и информацию о встрече">Я согласен(на) получать несколько сообщений в WhatsApp: напоминания и информацию о встрече</span>
           </label>
         </div>
 
@@ -372,6 +372,24 @@
       // Convert 972XXXXXXXXX → 0XXXXXXXXX for display
       const displayPhone = phoneParam.startsWith('972') ? '0' + phoneParam.slice(3) : phoneParam;
       document.getElementById('phone').value = displayPhone;
+    }
+
+    // ── The link of a guest whose letter was processed carries a one-time token (?p=): it finds his record and,
+    //    when the group asks for it, fills the form with the data of the letter. The guest checks and may correct it.
+    const prefillToken = params.get('p') || '';
+    let pageLang = 'ru';
+    if (window.groupConfig) window.groupConfig.then(cfg => { pageLang = cfg.default_language || 'ru'; });
+    if (prefillToken) {
+      fetch('/api/guest-prefill?p=' + encodeURIComponent(prefillToken))
+        .then(r => r.ok ? r.json() : {})
+        .then(d => {
+          if (d.name) document.getElementById('guestName').value = d.name;
+          if (d.phone) document.getElementById('phone').value = d.phone.startsWith('972') ? '0' + d.phone.slice(3) : d.phone;
+          if (d.email) document.getElementById('email').value = d.email;
+          if (d.specialty) document.getElementById('specialty').value = d.specialty;
+          if (d.invitedBy && document.getElementById('invitedBy')) document.getElementById('invitedBy').value = d.invitedBy;
+        })
+        .catch(() => {});
     }
 
     // ── Resolve ref — numeric ids are resolved server-side via window.__REF_NAME__ ──
@@ -490,11 +508,11 @@
       nameHebErr.style.display = 'none';
       specHebErr.style.display = 'none';
       let hebBlocked = false;
-      if (hasHebrew(name)) {
+      if (pageLang !== 'he' && hasHebrew(name)) {
         nameHebErr.style.display = 'block';
         hebBlocked = true;
       }
-      if (hasHebrew(specialty)) {
+      if (pageLang !== 'he' && hasHebrew(specialty)) {
         specHebErr.style.display = 'block';
         hebBlocked = true;
       }
@@ -530,6 +548,8 @@
             invitedByMemberId: (refParam && /^\d+$/.test(refParam)) ? Number(refParam) : null,
             type: typeParam || 'guest',
             meetingDate: dateParam || '',
+            consent: true,                       // the checked box above; the server refuses a form without it
+            prefillToken,
           }),
         });
 

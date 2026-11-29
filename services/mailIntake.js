@@ -6,6 +6,7 @@ const path   = require('path');
 const { simpleParser } = require('mailparser');
 const cheerio = require('cheerio');
 const { dkimVerify } = require('mailauth');
+const { resolveGroup } = require('./mailGroup');
 
 const BNI_FROM        = 'bni.notifications@bniconnectglobal.com';
 const BNI_DKIM_DOMAIN = 'bniconnectglobal.com';
@@ -61,7 +62,11 @@ function parseBniHtml(html) {
     if (d && !dates.includes(d)) dates.push(d);
   }
 
+  // "<guest> will attend the meeting of group <NAME> on <date>": the only place where the letter names the group
+  const gm = /קבוצת\s+(.+?)\s+בתאריך/.exec(bodyText);
+
   return {
+    groupName:   gm ? cleanText(gm[1]) : '',
     name:        find(k => k === 'שם'),
     company:     find(k => k === 'חברה'),
     profession:  find(k => k.startsWith('מקצוע')),
@@ -148,145 +153,132 @@ function maskPhone(p) {
 
 const TYPE_LABEL = t => (t === 'אורח' ? 'Гость' : t === 'ממלא מקום' ? 'Замена' : 'Не определён ⚠️');
 
-// Service line (test mode, and always in branch C)
+// Service line (test mode only)
 function serviceLine({ prefix, target, info }) {
   const invited = info.invitedBy || '—';
-  return `${prefix} → ${target} | ${TYPE_LABEL(info.type)} | Пригласил: ${invited}${info.inviterMatched ? '' : ' ⚠️'}`;
+  return `${prefix} → ${target} | ${TYPE_LABEL(info.type)} | Пригласил: ${invited}`;
+}
+
+const EMAIL_RE = /[^\s<>()]+@[^\s<>()]+\.[^\s<>()]+/;
+
+/**
+ * Which group and which inviter does the letter belong to?
+ *  -> { ok: true, group, inviter, legacy }  or  { ok: false, reason }   (reason codes are shown in the admin queue)
+ * A letter with NO group name at all is the old group-1 format: group 1, noted in the log.
+ */
+function routeLetter(f, deps) {
+  const { db } = deps;
+  const groups = deps.groups.listGroups();
+  const membersOf = gid => db.getActiveMembers(gid).filter(m => m.name_he);
+
+  let group, legacy = false;
+  if (!f.groupName) {
+    group = groups.find(g => g.id === (deps.defaultGroupId || 1));
+    legacy = true;
+    console.log('[MailIntake] letter without a group name (old format): group ' + (group ? group.id : '?'));
+    if (!group) return { ok: false, reason: 'group_not_found' };
+  } else {
+    const r = resolveGroup(f.groupName, groups);
+    if (r.status === 'none') return { ok: false, reason: 'group_not_found' };
+    if (r.status === 'ambiguous') return { ok: false, reason: 'group_ambiguous' };
+    group = r.group;
+  }
+  if (group.status !== 'active') return { ok: false, reason: 'group_inactive', groupId: group.id };
+
+  const inviter = matchInviter(f.invitedBy, membersOf(group.id));
+  if (!inviter) {
+    const elsewhere = groups.some(g => g.id !== group.id && matchInviter(f.invitedBy, membersOf(g.id)));
+    return { ok: false, reason: elsewhere ? 'inviter_other_group' : 'inviter_not_found', groupId: group.id };
+  }
+  return { ok: true, group, inviter, legacy };
 }
 
 /**
- * Last step for a BNI guest letter (no guest record is created):
- * The guest is NEVER written to directly: he consents in the form first. The inviting member always gets two messages
- * (ask to forward + invitation); his phone comes from the group's members.
- *   B: inviter found among the group's members -> two messages to him
- *   C: inviter's name matches nobody (safety net) -> the same two messages to the manager, marked ⚠️
- * Mode `prod` sends for real (every group). Mode `test` (server env MAIL_INTAKE_TEST_PHONE, group 1 only for now) sends
- * everything to that phone with a service line first. The manager (branch C) is the head of the group's hospitality team.
+ * Group and inviter are known: create the guest and send the inviter TWO messages:
+ *   1. "you registered guest X for <date>"   2. the invitation, ready to forward as is.
+ * The guest himself never gets anything here: he consents in the form first.
+ * Test mode of the group (groups.test_mode): both messages go to the test phone with a service line.
  */
-async function sendInvitations(f, deps) {
+async function createGuestAndNotify(f, { group, inviter }, deps) {
   const { db } = deps;
-  const mode = deps.mode && deps.mode() === 'test' ? 'test' : 'prod';
-  const manager = (deps.notifyPhone && deps.notifyPhone()) || '';
-  const testPhone = (deps.testPhone && deps.testPhone()) || '';
-
-  const { phone } = pickPhone(f.phones, db);
-  const inviter = matchInviter(f.invitedBy, db.getActiveMembers(deps.groupId || 1).filter(m => m.name_he));
+  const phone = pickPhone(f.phones, db).phone;
+  const isSub = f.type === 'ממלא מקום';
   let meetingDate = f.meetingDates[0] || '';
   const dateFallback = !meetingDate;
-  if (dateFallback) meetingDate = deps.nextMeetingDate();
-
+  if (dateFallback) meetingDate = deps.nextMeetingDate(group.id);
   const info = {
-    type: f.type, name: f.name, phone, company: f.company, profession: f.profession,
-    invitedBy: inviter ? inviter.name : f.invitedBy, inviterMatched: !!inviter, meetingDate,
+    type: f.type, name: f.name, phone, invitedBy: inviter.name, meetingDate,
   };
-  const base = { ...info, invitedByRaw: f.invitedBy, email: f.email, dateFallback, mode };
+  const base = {
+    ...info, groupName: f.groupName, groupId: group.id, inviterMemberId: inviter.id, email: f.email, company: f.company,
+    profession: f.profession, invitedByRaw: f.invitedBy, dateFallback, mode: group.test_mode ? 'test' : 'prod',
+  };
 
-  if (deps.isPast && deps.isPast(meetingDate)) {
-    return { status: 'skipped_past', reason: 'meeting date is in the past', parsedJson: JSON.stringify(base) };
+  if (deps.isPast && deps.isPast(meetingDate, group)) {
+    return { status: 'skipped_past', reason: 'meeting date is in the past', parsedJson: JSON.stringify(base), groupId: group.id };
   }
-  const sentStatuses = mode === 'test' ? ['sent_test'] : ['sent_guest', 'sent_member', 'sent_fallback'];
-  if (db.findSentIntake({ phone, name: f.name, meetingDate, statuses: sentStatuses, groupId: deps.groupId || 1 })) {
-    return { status: 'duplicate', reason: 'already sent for this guest', parsedJson: JSON.stringify(base) };
+  const existing = phone ? db.findGuestByDatePhone(meetingDate, phone, group.id) : db.findGuestByDateName(meetingDate, f.name, group.id);
+  if (existing) return { status: 'duplicate', guestId: existing.id, reason: 'guest already exists', parsedJson: JSON.stringify(base), groupId: group.id };
+
+  const token = crypto.randomBytes(12).toString('hex');
+  const email = (String(f.email).match(EMAIL_RE) || [''])[0];
+  const id = db.insertGuest({
+    name: f.name, phone, specialty: f.profession, invitedBy: inviter.name, meetingDate, email,
+    paid: isSub ? 1 : 0, paidAt: isSub ? new Date().toISOString() : null,
+    waEnabled: phone ? 1 : 0, guestType: isSub ? 'sub' : 'guest', source: 'bni_email',
+    needsReview: f.type && f.type !== 'אורח' && !isSub ? 1 : 0,
+    groupId: group.id, invitedByMemberId: inviter.id, prefillToken: token,
+  });
+  const created = { id, name: f.name, phone, specialty: f.profession, invitedBy: inviter.name, meetingDate, email, isSub, groupId: group.id };
+  if (deps.afterCreate) {
+    try { Promise.resolve(deps.afterCreate(created)).catch(err => console.error('[MailIntake] afterCreate failed:', err.message)); }
+    catch (err) { console.error('[MailIntake] afterCreate failed:', err.message); }
   }
 
-  const memberFirst = inviter ? inviter.name.trim().split(/\s+/)[0] : '';
-  let branch, to, texts, serviceTarget;
-  const invite = deps.buildInvite({ name: f.name, meetingDate });
-  if (inviter && inviter.phone) {
-    branch = 'B'; to = inviter.phone; texts = [deps.buildMemberRequest({ memberName: memberFirst, guestName: f.name }), invite];
-    serviceTarget = `участник ${memberFirst}, ${inviter.phone}`;
-  } else {
-    branch = 'C'; to = manager; texts = [deps.buildMemberRequest({ memberName: memberFirst, guestName: f.name }), invite];
-    serviceTarget = inviter
-      ? `участник ${memberFirst} (нет телефона ⚠️)`
-      : `участник ${f.invitedBy || '—'} (не найден в списке ⚠️)`;
-  }
-
-  const parsedJson = JSON.stringify({ ...base, branch, to });
-  let status;
-  if (mode === 'test') {
-    const line = serviceLine({ prefix: '🧪 ТЕСТ', target: serviceTarget, info });
+  const memberFirst = inviter.name.trim().split(/\s+/)[0];
+  let texts = [
+    deps.buildNotice({ memberName: memberFirst, guestName: f.name, meetingDate, groupId: group.id }),
+    deps.buildInvite({ name: f.name, meetingDate, groupId: group.id, token }),
+  ];
+  let to = inviter.phone, status = 'created';
+  const parsedJson = JSON.stringify({ ...base, to: maskPhone(to) });
+  if (group.test_mode) {
+    const line = serviceLine({ prefix: '🧪 ТЕСТ', target: `участник ${memberFirst}, ${inviter.phone}`, info });
     texts = texts.map(t => `${line}\n${t}`);
-    to = testPhone; status = 'sent_test';
-  } else if (branch === 'C') {
-    const line = serviceLine({ prefix: '⚠️ ПЕРЕШЛИТЕ ВРУЧНУЮ', target: serviceTarget, info });
-    texts = texts.map(t => `${line}\n${t}`);
-    status = 'sent_fallback';
-  } else {
-    status = 'sent_member';
+    to = (deps.testPhone && deps.testPhone()) || '';
+    status = 'created_test';
   }
-
   if (!to) {
-    const what = mode === 'test' ? 'test phone (MAIL_INTAKE_TEST_PHONE) is not set' : 'no head of the hospitality team assigned';
-    console.error(`[MailIntake] ${what} for this group: nothing sent`);
-    return { status: 'send_failed', branch, reason: what, parsedJson };
+    console.error(`[MailIntake] group ${group.id}: ${group.test_mode ? 'test phone (MAIL_INTAKE_TEST_PHONE) is not set' : 'inviter has no phone'}: nothing sent`);
+    return { status: 'send_failed', guestId: id, reason: 'no recipient phone', parsedJson, groupId: group.id };
   }
   try {
-    await deps.sendSequence(to, texts);
+    await deps.sendSequence(group.id, to, texts);
   } catch (err) {
     console.error('[MailIntake] sending failed (WhatsApp unavailable?):', err.message);
-    console.log(`[MailIntake] branch=${branch} mode=${mode} to=${maskPhone(to)} status=send_failed`);
-    return { status: 'send_failed', branch, reason: err.message, parsedJson };
+    console.log(`[MailIntake] group=${group.id} test=${group.test_mode ? 1 : 0} to=${maskPhone(to)} status=send_failed`);
+    return { status: 'send_failed', guestId: id, reason: err.message, parsedJson, groupId: group.id };
   }
-  console.log(`[MailIntake] branch=${branch} mode=${mode} to=${maskPhone(to)} status=${status}`);
-  return { status, branch, parsedJson, notifiedAt: new Date().toISOString() };
+  console.log(`[MailIntake] group=${group.id} test=${group.test_mode ? 1 : 0} to=${maskPhone(to)} status=${status}`);
+  return { status, guestId: id, parsedJson, groupId: group.id, notifiedAt: new Date().toISOString() };
 }
 
 async function processGuestMail(parsed, deps) {
-  const { db } = deps;
   if (!parsed.html) return { status: 'unparsed', reason: 'no html part' };
   const f = parseBniHtml(parsed.html);
-  if (!(deps.autoRegister && deps.autoRegister())) return sendInvitations(f, deps);
-
-  let needsReview = false;
-  let isSub = false;
-  if (f.type === 'ממלא מקום') isSub = true;
-  else if (f.type !== 'אורח') needsReview = true;
-
-  const phoneRaw = (f.phones.match(PHONE_RE) || [])[0] || '';
-  const phone = phoneRaw ? db.normalizePhone(phoneRaw) : '';
-  if (!phone) needsReview = true;
-
-  const inviter = matchInviter(f.invitedBy, db.getActiveMembers(deps.groupId || 1).filter(m => m.name_he));
-  const invitedBy = inviter ? inviter.name : f.invitedBy;
-  if (!inviter) needsReview = true;
-
-  let meetingDate = f.meetingDates[0];
-  if (!meetingDate || f.meetingDates.length > 1) needsReview = true;
-  if (!meetingDate) meetingDate = deps.nextMeetingDate();
-
-  const name = f.name;
-  if (!name) needsReview = true;
-  const specialty = f.profession || f.company;
-  const email = (f.email.match(/[^\s<>()]+@[^\s<>()]+\.[^\s<>()]+/) || [''])[0];
-
-  const existing = phone ? db.findGuestByDatePhone(meetingDate, phone) : db.findGuestByDateName(meetingDate, name);
-  if (existing) {
-    db.fillGuestEmptyFields(existing.id, { name, specialty, invitedBy, email });
-    return { status: 'merged', guestId: existing.id };
-  }
-
-  const id = db.insertGuest({
-    name, phone, specialty, invitedBy, meetingDate, email,
-    paid: isSub ? 1 : 0,
-    paidAt: isSub ? new Date().toISOString() : null,
-    waEnabled: phone ? 1 : 0,
-    guestType: isSub ? 'sub' : 'guest',
-    source: 'bni_email',
-    needsReview,
-    invitedByMemberId: inviter ? inviter.id : null,
-    groupId: inviter ? inviter.group_id : (deps.groupId || 1),
+  const queued = (reason, groupId) => ({
+    status: 'needs_review', reason, groupId: groupId || null,
+    parsedJson: JSON.stringify({
+      groupName: f.groupName, invitedByRaw: f.invitedBy, name: f.name, phone: pickPhone(f.phones, deps.db).phone, phones: f.phones,
+      profession: f.profession, company: f.company, email: f.email, type: f.type, meetingDates: f.meetingDates,
+    }),
   });
-  if (!inviter) console.warn(`[MailIntake] inviter "${invitedBy}" not found: guest stored in group ${deps.groupId || 1} (nothing guessed)`);
-  if (deps.afterCreate) {
-    try {
-      Promise.resolve(deps.afterCreate({ id, name, phone, specialty, invitedBy, meetingDate, email, isSub, waEnabled: phone ? 1 : 0 }))
-        .catch(err => console.error('[MailIntake] afterCreate failed:', err.message));
-    } catch (err) {
-      console.error('[MailIntake] afterCreate failed:', err.message);
-    }
-  }
-  return { status: 'created', guestId: id, needsReview };
+  if (!f.name) return queued('no_guest_name');
+  if (f.meetingDates.length > 1) return queued('multiple_dates');
+  const r = routeLetter(f, deps);
+  if (!r.ok) return queued(r.reason, r.groupId);
+  if (r.legacy) console.warn('[MailIntake] old letter format: group assumed (no group name in the letter)');
+  return createGuestAndNotify(f, r, deps);
 }
 
 async function handleIncomingMail(raw, deps) {
@@ -311,7 +303,7 @@ async function handleIncomingMail(raw, deps) {
       console.warn(`[MailIntake] REJECTED: ${cls.reason}`);
     } else {
       out = await processGuestMail(parsed, deps);
-      console.log(`[MailIntake] ${out.status}${out.guestId ? ' guest=' + out.guestId : ''}${out.needsReview ? ' (needs_review)' : ''}`);
+      console.log(`[MailIntake] ${out.status}${out.reason ? ' (' + out.reason + ')' : ''}${out.guestId ? ' guest=' + out.guestId : ''}`);
     }
   } catch (err) {
     console.error('[MailIntake] processing error:', err.stack || err.message);
@@ -321,6 +313,7 @@ async function handleIncomingMail(raw, deps) {
     db.finishMailIntake(messageId, {
       status: out.status, guestId: out.guestId || null, rawPath,
       parsedJson: out.parsedJson || null, notifiedAt: out.notifiedAt || null,
+      reason: out.status === 'needs_review' ? out.reason : '', groupId: out.groupId || null,
     });
   }
   const { parsedJson, notifiedAt, ...result } = out;
@@ -330,5 +323,5 @@ async function handleIncomingMail(raw, deps) {
 module.exports = {
   BNI_FROM, BNI_DKIM_DOMAIN, BNI_SUBJECT, PHONE_RE,
   cleanText, normalizeHebName, matchInviter, parseBniHtml, classify, handleIncomingMail,
-  ISRAEL_PHONE_RE, pickPhone,
+  ISRAEL_PHONE_RE, pickPhone, routeLetter, createGuestAndNotify,
 };

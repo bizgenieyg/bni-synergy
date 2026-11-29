@@ -253,7 +253,7 @@ test('inviter by ID: API name comes from the member, free text stays for unmatch
 });
 
 test('data is separated by group', () => {
-  const m2 = dbm.insertMember({ name: 'Анна Смирнова', groupId: 2 }); // same name as group 1: allowed
+  const m2 = dbm.insertMember({ name: 'Анна Смирнова', phone: '0503333333', groupId: 2 }); // same name as group 1: allowed
   dbm.insertGuest({ name: 'Чужой', phone: '0549999999', invitedBy: '', meetingDate: '30/11/26', groupId: 2, invitedByMemberId: m2 });
   assert.equal(dbm.getGuestsByDate('30/11/26', 1).some(g => g.name === 'Чужой'), false);
   assert.equal(dbm.getGuestsByDate('30/11/26', 2).length, 1);

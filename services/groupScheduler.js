@@ -7,7 +7,7 @@
 // A job is placed relative to the group's meeting weekday:
 //   { name, offsetDays, time: 'HH:MM', run(group) }  -> due on weekday (meeting_weekday + offsetDays) % 7 at `time`.
 //   { name, daily: true, time, run(group) }          -> due every day at `time`.
-// Groups without a meeting weekday only get the daily jobs.
+// Groups without a meeting weekday only get the daily jobs. Only ACTIVE groups (groups.status) run jobs.
 
 const { zonedParts } = require('./groups');
 
@@ -42,6 +42,7 @@ function createGroupScheduler({ listGroups, jobs, now = () => new Date(), log = 
     let list;
     try { list = listGroups(); } catch (err) { logError(`[Cron] cannot list groups: ${err.message}`); return Promise.resolve(); }
     for (const group of list) {
+      if (group.status !== 'active') continue;   // draft groups get no automatic messages
       let parts;
       try { parts = zonedParts(now(), group.timezone); } catch (err) { logError(`[Cron] group ${group.id}: bad time zone: ${err.message}`); continue; }
       const day = `${parts.y}-${parts.m}-${parts.d}`;

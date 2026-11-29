@@ -73,6 +73,12 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
       next.waha_session = String(body.waha_session);
     }
     for (const f of ['whatsapp_chat_id', 'sheet_id']) if (body[f] !== undefined) next[f] = String(body[f]).trim();
+    if (body.mail_names !== undefined) {
+      const v = String(body.mail_names).split(',').map(s => s.trim()).filter(Boolean).join(', ');
+      if (v.length > 300) return { error: 'mail_names: at most 300 characters' };
+      next.mail_names = v;
+    }
+    if (body.prefill_guest_form !== undefined) next.prefill_guest_form = body.prefill_guest_form && body.prefill_guest_form !== '0' ? 1 : 0;
     for (const f of URL_FIELDS) {
       if (body[f] === undefined) continue;
       const v = String(body[f]).trim();
@@ -98,9 +104,10 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
       else return { error: 'payment_amount: whole number or empty' };
     }
     db.prepare(`UPDATE groups SET name=?, address=?, waze_url=?, zoom_url=?, payment_url=?, payment_amount=?, meeting_weekday=?, meeting_time=?,
-                meeting_type=?, default_language=?, timezone=?, waha_session=?, whatsapp_chat_id=?, sheet_id=?, facebook_url=? WHERE id=?`)
+                meeting_type=?, default_language=?, timezone=?, waha_session=?, whatsapp_chat_id=?, sheet_id=?, facebook_url=?,
+                mail_names=?, prefill_guest_form=? WHERE id=?`)
       .run(next.name, next.address, next.waze_url, next.zoom_url, next.payment_url, next.payment_amount, next.meeting_weekday, next.meeting_time,
-        next.meeting_type, next.default_language, next.timezone, next.waha_session, next.whatsapp_chat_id, next.sheet_id, next.facebook_url, id);
+        next.meeting_type, next.default_language, next.timezone, next.waha_session, next.whatsapp_chat_id, next.sheet_id, next.facebook_url, next.mail_names, next.prefill_guest_form, id);
     return { group: getGroup(id) };
   }
 
@@ -130,8 +137,10 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
     if (getGroupBySlug(sl)) return { error: `slug "${sl}" is already taken` };
     const session = wahaSession || sl;
     if (!['ru', 'en', 'he'].includes(language)) return { error: 'language: ru, en or he' };
-    const r = db.prepare('INSERT INTO groups (name, slug, waha_session, default_language, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(n, sl, session, language, new Date().toISOString());
+    // A new group is a draft (no letters, no automatic messages) until the owner activates it; its name in
+    // letters starts as its own name; Hebrew groups prefill the guest form from the letter.
+    const r = db.prepare('INSERT INTO groups (name, slug, waha_session, default_language, created_at, mail_names, status, prefill_guest_form) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(n, sl, session, language, new Date().toISOString(), n, 'draft', language === 'he' ? 1 : 0);
     return { group: getGroup(r.lastInsertRowid) };
   }
 
@@ -183,7 +192,16 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
     return '';
   }
 
+  // draft -> active is the owner's decision (scripts/set-group-status.js); only active groups get letters and automatic messages.
+  function setStatus(id, status) {
+    if (!['draft', 'active'].includes(status)) return { error: 'status: draft or active' };
+    if (!getGroup(id)) return { error: 'group not found' };
+    db.prepare('UPDATE groups SET status = ? WHERE id = ?').run(status, id);
+    return { group: getGroup(id) };
+  }
+
   return {
+    setStatus,
     getGroup, getGroupBySlug, listGroups, groupOfMember, updateGroup, createGroup, meetingTime, meetingDateFor, scheduleIsSet, publicGroup,
     listPositions, memberPositionsMap, setMemberPositions, unconfirmedNotifyPhone,
   };

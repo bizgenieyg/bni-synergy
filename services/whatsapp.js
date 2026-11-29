@@ -95,6 +95,20 @@ function create(WAHA_SESSION) {
     }
   }
 
+  // ─── Guest messages: ONE gate ─────────────────────────────────────────────────
+  // A guest gets NO automatic message until he ticked the consent box in the guest form (consent_at is set).
+  // Having his phone number (from a letter, an import or typed by hand) is not consent. Every send to a guest
+  // goes through sendToGuest / sendImageToGuest / broadcast / sendWithDelay, and all of them stop here.
+  const hasConsent = g => !!(g && g.consent_at);
+  async function sendToGuest(guest, text) {
+    if (!hasConsent(guest)) { const e = new Error('guest has not consented to WhatsApp messages'); e.code = 'NO_CONSENT'; throw e; }
+    return sendMessage(guest.phone, text);
+  }
+  async function sendImageToGuest(guest, filePath, caption) {
+    if (!hasConsent(guest)) { const e = new Error('guest has not consented to WhatsApp messages'); e.code = 'NO_CONSENT'; throw e; }
+    return sendImage(guest.phone, filePath, caption);
+  }
+
   // ─── Broadcast ────────────────────────────────────────────────────────────────
 
   /**
@@ -107,6 +121,7 @@ function create(WAHA_SESSION) {
     const results = [];
 
     for (const r of recipients) {
+      if (!hasConsent(r)) { results.push({ phone: r.phone, status: 'skipped_no_consent' }); continue; }
       try {
         const text = buildText(r);
         await sendMessage(r.phone, text);
@@ -118,7 +133,7 @@ function create(WAHA_SESSION) {
     }
 
     const ok   = results.filter(r => r.status === 'sent').length;
-    const fail = results.length - ok;
+    const fail = results.filter(r => r.status === 'error').length;
     console.log(`[WhatsApp] Broadcast done: ${ok} sent, ${fail} failed`);
     return results;
   }
@@ -128,8 +143,9 @@ function create(WAHA_SESSION) {
    * Returns { sent, failed, errors }.
    */
   async function sendWithDelay(recipients, messageFn) {
-    const results = { sent: 0, failed: 0, errors: [] };
+    const results = { sent: 0, failed: 0, skipped: 0, errors: [] };
     for (const recipient of recipients) {
+      if (!hasConsent(recipient)) { results.skipped++; console.log(`[WA] skipped (no guest consent): ${recipient.id || ''}`); continue; }
       if (!recipient.phone) { results.failed++; continue; }
       try {
         const text = messageFn(recipient);
@@ -185,7 +201,7 @@ function create(WAHA_SESSION) {
   }
 
 
-  return { getSessionStatus, checkNumberExists, sendSequence, sendMessage, sendGroupMessage, sendImage, broadcast, sendWithDelay, getFirstName, toChatId, session: WAHA_SESSION };
+  return { getSessionStatus, checkNumberExists, sendSequence, sendMessage, sendGroupMessage, sendImage, sendToGuest, sendImageToGuest, hasConsent, broadcast, sendWithDelay, getFirstName, toChatId, session: WAHA_SESSION };
 }
 
 const instances = new Map();

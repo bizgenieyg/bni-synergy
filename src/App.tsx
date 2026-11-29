@@ -6,7 +6,7 @@ import {
   Plus, Trash2, Edit2, Check, X, Search, Download, Send, Phone,
   RefreshCw, MessageCircle, UserCheck, Loader2, TrendingUp,
   DollarSign, Handshake, Trophy, CheckCircle2, Presentation,
-  Instagram, Linkedin, Facebook, Globe, Upload, Camera, MessageSquare, Calendar, Menu, Settings
+  Instagram, Linkedin, Facebook, Globe, Upload, Camera, MessageSquare, Calendar, Menu, Settings, Mail
 } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
 import confetti from 'canvas-confetti'
@@ -132,7 +132,7 @@ interface Presentation {
   status?: string
 }
 
-type Section = 'dashboard' | 'guests' | 'members' | 'voting' | 'group-value' | 'presentations' | 'group-settings'
+type Section = 'dashboard' | 'guests' | 'members' | 'voting' | 'group-value' | 'presentations' | 'group-settings' | 'mail-review'
 type Period = 'week' | 'month' | 'quarter' | 'year' | 'all'
 
 // ─── API helpers ────────────────────────────────────────────────────────────
@@ -323,6 +323,7 @@ function Sidebar({ section, collapsed, onNav, onCollapse, onLogout, wahaOk, onWa
     { id: 'voting',        label: t('nav.voting'),           icon: <Vote size={18} /> },
     { id: 'group-value',   label: 'Group Value',             icon: <TrendingUp size={18} /> },
     { id: 'presentations', label: t('nav.presentations'),    icon: <Presentation size={18} /> },
+    { id: 'mail-review',   label: t('ui.mailReview'),        icon: <Mail size={18} /> },
     { id: 'group-settings', label: t('ui.groupSettings'),     icon: <Settings size={18} /> },
   ]
 
@@ -2681,7 +2682,7 @@ function PresentationsSection() {
 interface GroupInfo {
   id: number; name: string; address: string; waze_url: string; zoom_url: string; payment_url: string
   payment_amount: number | null; meeting_weekday: number | null; meeting_time: string | null
-  meeting_type: 'offline' | 'zoom'; default_language: 'ru' | 'en' | 'he'; facebook_url: string
+  meeting_type: 'offline' | 'zoom'; default_language: 'ru' | 'en' | 'he'; facebook_url: string; mail_names: string; prefill_guest_form: number
   next_meeting: string; schedule_set: boolean
 }
 
@@ -2705,6 +2706,7 @@ function GroupSettingsSection() {
     try {
       const r = await api('/api/group', { method: 'PUT', body: JSON.stringify({
         name: g.name, meeting_type: g.meeting_type, default_language: g.default_language, facebook_url: g.facebook_url,
+        mail_names: g.mail_names, prefill_guest_form: g.prefill_guest_form,
         address: g.address, waze_url: g.waze_url, zoom_url: g.zoom_url, payment_url: g.payment_url,
         payment_amount: g.payment_amount ?? '', meeting_weekday: g.meeting_weekday ?? '', meeting_time: g.meeting_time ?? '',
       }) })
@@ -2743,6 +2745,18 @@ function GroupSettingsSection() {
         <div>
           <label className={label}>{t('ui.facebookLink')}</label>
           <input value={g.facebook_url} onChange={e => set({ facebook_url: e.target.value })} dir="ltr" placeholder="https://facebook.com/…" className={cn(input, LTR_INPUT)} />
+        </div>
+        <div>
+          <label className={label}>{t('ui.mailNames')}</label>
+          <input value={g.mail_names} onChange={e => set({ mail_names: e.target.value })} className={input} />
+          <p className="text-xs text-gray-400 mt-1">{t('ui.mailNamesHint')}</p>
+        </div>
+        <div>
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" checked={!!g.prefill_guest_form} onChange={e => set({ prefill_guest_form: e.target.checked ? 1 : 0 })} />
+            {t('ui.prefillForm')}
+          </label>
+          <p className="text-xs text-gray-400 mt-1">{t('ui.prefillFormHint')}</p>
         </div>
       </div>
 
@@ -2799,6 +2813,82 @@ function GroupSettingsSection() {
         </button>
         {msg && <span className={cn('text-sm', msg.ok ? 'text-green-600' : 'text-red-600')}>{msg.text}</span>}
       </div>
+    </div>
+  )
+}
+
+// ─── "Needs review" queue: letters that did not fit a group + inviter ───────────
+
+interface ReviewItem { id: number; received_at: string; reason: string; groupName?: string; invitedByRaw?: string; name?: string; meetingDates?: string[] }
+
+function MailReviewSection() {
+  const { t } = useTranslation()
+  const [items, setItems] = useState<ReviewItem[] | null>(null)
+  const [groups, setGroups] = useState<{ id: number; name: string }[]>([])
+  const [pick, setPick] = useState<Record<number, { group?: number; member?: number }>>({})
+  const [members, setMembers] = useState<Record<number, { id: number; name: string }[]>>({})
+  const [busy, setBusy] = useState<number | null>(null)
+  const [err, setErr] = useState('')
+
+  const load = () => api('/api/mail-review').then(r => r.json()).then(d => { setItems(d.items); setGroups(d.groups) })
+  useEffect(() => { load() }, [])
+
+  const chooseGroup = async (id: number, gid: number) => {
+    setPick(p => ({ ...p, [id]: { group: gid || undefined } }))
+    if (gid && !members[gid]) {
+      const list = await api(`/api/members?group_id=${gid}`).then(r => r.json())
+      setMembers(m => ({ ...m, [gid]: (list as { id: number; name: string }[]).map(x => ({ id: x.id, name: x.name })) }))
+    }
+  }
+  const act = async (id: number, action: 'resolve' | 'dismiss') => {
+    setBusy(id); setErr('')
+    try {
+      const body = action === 'resolve' ? { group_id: pick[id]?.group, member_id: pick[id]?.member } : {}
+      const r = await api(`/api/mail-review/${id}/${action}`, { method: 'POST', body: JSON.stringify(body) })
+      if (!r.ok) setErr((await r.json()).error || 'Error')
+      await load()
+    } finally { setBusy(null) }
+  }
+
+  if (!items) return <div className="flex justify-center py-16"><Loader2 className="animate-spin text-gray-400" /></div>
+  return (
+    <div className="space-y-4 max-w-3xl">
+      <h1 className="text-2xl font-bold text-gray-900">{t('ui.mailReview')}</h1>
+      <p className="text-sm text-gray-500">{t('ui.mrHint')}</p>
+      {err && <p className="text-sm text-red-600">{err}</p>}
+      {items.length === 0 && <div className="bg-white rounded-2xl p-6 shadow-sm text-gray-500 text-sm">{t('ui.mrEmpty')}</div>}
+      {items.map(it => {
+        const p = pick[it.id] || {}
+        return (
+          <div key={it.id} className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
+            <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+              <span className="text-gray-400" dir="ltr">{new Date(it.received_at).toLocaleString()}</span>
+              <span><b>{t('ui.mrGuest')}:</b> {it.name || '—'}</span>
+              <span><b>{t('ui.mrLetterGroup')}:</b> {it.groupName || '—'}</span>
+              <span><b>{t('ui.mrLetterInviter')}:</b> {it.invitedByRaw || '—'}</span>
+              {it.meetingDates?.[0] && <span dir="ltr"><b>{t('ui.mrDate')}:</b> {it.meetingDates[0]}</span>}
+            </div>
+            <p className="text-sm text-amber-700">⚠️ {t(`ui.mrReason_${it.reason}`, { defaultValue: it.reason })}</p>
+            <div className="flex flex-wrap gap-2 items-center">
+              <select value={p.group ?? ''} onChange={e => chooseGroup(it.id, Number(e.target.value))}
+                className="border border-gray-200 rounded-xl px-3 py-1.5 text-sm">
+                <option value="">{t('ui.mrPickGroup')}</option>
+                {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+              </select>
+              <select value={p.member ?? ''} disabled={!p.group}
+                onChange={e => setPick(s => ({ ...s, [it.id]: { ...s[it.id], member: Number(e.target.value) || undefined } }))}
+                className="border border-gray-200 rounded-xl px-3 py-1.5 text-sm disabled:opacity-50">
+                <option value="">{t('ui.mrPickInviter')}</option>
+                {(p.group ? members[p.group] || [] : []).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+              <button onClick={() => act(it.id, 'resolve')} disabled={busy === it.id || !p.group || !p.member}
+                className="px-4 py-1.5 rounded-xl text-white text-sm font-semibold disabled:opacity-40" style={{ background: RED }}>{t('ui.mrCreate')}</button>
+              <button onClick={() => act(it.id, 'dismiss')} disabled={busy === it.id}
+                className="px-4 py-1.5 rounded-xl border border-gray-200 text-gray-600 text-sm disabled:opacity-40">{t('ui.mrDismiss')}</button>
+            </div>
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -3110,6 +3200,7 @@ export default function App() {
     voting:        <VotingSection />,
     'group-value': <GroupValueSection />,
     presentations: <PresentationsSection />,
+    'mail-review': <MailReviewSection />,
     'group-settings': <GroupSettingsSection />,
   }
 

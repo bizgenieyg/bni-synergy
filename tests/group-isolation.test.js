@@ -193,9 +193,10 @@ test('payment webhook lookup can be limited to one group', () => {
 
 test('scheduler: each group in its own time zone; a failing group does not stop the other', async () => {
   const gs = [
-    { id: 1, slug: 'a', timezone: 'Asia/Jerusalem', meeting_weekday: 1 },
-    { id: 2, slug: 'b', timezone: 'America/New_York', meeting_weekday: 1 },
-    { id: 3, slug: 'c', timezone: 'UTC', meeting_weekday: null },
+    { id: 1, slug: 'a', timezone: 'Asia/Jerusalem', meeting_weekday: 1, status: 'active' },
+    { id: 2, slug: 'b', timezone: 'America/New_York', meeting_weekday: 1, status: 'active' },
+    { id: 3, slug: 'c', timezone: 'UTC', meeting_weekday: null, status: 'active' },
+    { id: 4, slug: 'd', timezone: 'UTC', meeting_weekday: null, status: 'draft' },   // a draft group never runs jobs
   ];
   const ran = []; const errors = [];
   let now = new Date('2026-11-26T08:00:00Z'); // Thu 10:00 Jerusalem, Thu 03:00 New York, Thu 08:00 UTC
@@ -336,7 +337,7 @@ test('positions-he.json: real file format seeds positions and assignments, idemp
   const g = groups.createGroup({ name: 'Seed Group', slug: 'seedgrp' }).group;
   for (const a of data.assignments) {
     if (!dbm.db.prepare('SELECT 1 FROM members WHERE group_id = ? AND name_he = ?').get(g.id, a.name_he)) {
-      dbm.insertMember({ name: a.name_ru_hint || a.name_he, name_he: a.name_he, groupId: g.id });
+      dbm.insertMember({ name: a.name_ru_hint || a.name_he, name_he: a.name_he, phone: '0509999999', groupId: g.id });
     }
   }
   const log = [];
@@ -413,7 +414,7 @@ test('dashboard has no meeting-format / notifications / BNI Connect blocks; reti
     assert.ok(!app.includes(w), `App.tsx still has ${w}`);
   assert.ok(!/972523695741/.test(app));
   const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-  assert.match(srv, /process\.env\.MAIL_INTAKE_TEST_PHONE \? 'test' : 'prod'/);
+  assert.match(srv, /testPhone: \(\) => process\.env\.MAIL_INTAKE_TEST_PHONE/);
   assert.ok(!mig.GROUP_SETTING_KEYS.includes('unconfirmed_notify_phone'));
 });
 

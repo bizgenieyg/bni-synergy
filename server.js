@@ -34,6 +34,8 @@ const PORT = process.env.PORT || 3000;
 
 const groups = groupsService.createGroups(db, { log: m => console.warn(m) });
 const GROUP1 = db.DEFAULT_GROUP;
+// Version of the consent text the guest form shows (stored with consent_at). Change it when the wording changes.
+const CONSENT_VERSION = 'v1';
 const meetingDateFor = gid => groups.meetingDateFor(gid);
 const waFor = gid => { const g = groups.getGroup(gid); return whatsapp.forSession(g && g.waha_session); };
 const PUBLIC_BASE = (process.env.PUBLIC_BASE_URL || 'https://bnisynergy.biz').replace(/\/$/, '');
@@ -149,8 +151,9 @@ function buildConfirmationMessage(guest, settings) {
     `${settings.group_name || 'BNI'}`;
 }
 
-// BNI Connect letter: invitation (to the guest, or for the inviting member to forward)
-function buildMailInviteMessage({ name, meetingDate }, settings) {
+// BNI Connect letter, message 2 for the inviting member: the invitation, ready to forward to the guest as is
+// (no service text inside). The link carries the guest's one-time form token (prefill + consent).
+function buildMailInviteMessage({ name, meetingDate, token }, settings) {
   const first = name && whatsapp.getFirstName(name);
   const place = confirmationPlaceBlock(settings);
   return `Здравствуйте${first ? ', ' + first : ''}! 👋\n\n` +
@@ -158,28 +161,16 @@ function buildMailInviteMessage({ name, meetingDate }, settings) {
     `📅 ${meetingWhen(meetingDate, settings.meeting_time)}\n\n` +
     (place ? `${place}\n\n` : '') +
     `Пожалуйста, зарегистрируйтесь по ссылке:\n` +
-    `✅ ${PUBLIC_BASE}/guest?group=${encodeURIComponent(settings.group_slug || '')}\n\n` +
+    `✅ ${PUBLIC_BASE}/guest?group=${encodeURIComponent(settings.group_slug || '')}${token ? '&p=' + token : ''}\n\n` +
     `${settings.group_name || 'BNI'}`;
 }
 
-// BNI Connect letter without a usable guest number: ask the inviting member to forward the invitation
-function buildMailMemberRequest({ memberName, guestName }) {
+// BNI Connect letter, message 1 for the inviting member: "you registered guest X for <date>"
+function buildMailNotice({ memberName, guestName, meetingDate }, settings) {
   return `Здравствуйте${memberName ? ', ' + memberName : ''}! 👋\n\n` +
-    `Вы записали в BNI Connect гостя: ${guestName || '—'}. В записи нет мобильного номера, поэтому мы не можем написать ему сами.\n\n` +
-    `Пожалуйста, перешлите гостю следующее сообщение 👇`;
-}
-
-// First message to a guest registered from a BNI Connect email (only with mail_intake_auto_register=1)
-function buildIntakeInviteMessage(guest, settings, presenter = null) {
-  const firstName = (guest.name || '').trim().split(/\s+/)[0];
-  return `Здравствуйте${firstName ? ', ' + firstName : ''}! 👋\n\n` +
-    `Вас пригласили на встречу ${settings.group_name || 'BNI'}:\n` +
-    `📅 ${meetingWhen(guest.meetingDate, settings.meeting_time)}\n\n` +
-    `${meetingLocationLine(settings)}${speakerLine(presenter)}\n\n` +
-    `Напишите, пожалуйста, ваше имя, профессию и как вас представить.\n\n` +
-    `Пожалуйста, подтвердите участие:\n` +
-    `✅ ${PUBLIC_BASE}/confirm?id=${guest.id}&group=${encodeURIComponent(settings.group_slug || '')}\n\n` +
-    `${settings.group_name || 'BNI'}`;
+    `Вы записали в BNI Connect гостя: ${guestName || '—'}.\n` +
+    `📅 Встреча: ${meetingWhen(meetingDate, settings.meeting_time)}\n\n` +
+    `Следующим сообщением — приглашение для гостя. Перешлите его гостю как есть 👇`;
 }
 
 function buildGuestGuideMessage(guest, name = 'BNI') {
@@ -349,11 +340,14 @@ app.get('/api/test', (req, res) => {
 // ─── Guest registration ───────────────────────────────────────────────────────
 
 app.post('/api/register', async (req, res) => {
-  const { name, phone, specialty, type, meetingDate: bodyDate, email } = req.body;
+  const { name, phone, specialty, type, meetingDate: bodyDate, email, consent, prefillToken } = req.body;
   // The inviter is stored by member ID; the group is the inviter's group (group 1 when unknown).
   let invitedBy = req.body.invitedBy || '';
   let invitedByMemberId = null;
   let gid = req.groupId;
+  // A guest whose letter was processed already has a record; the one-time token of his link finds it (and proves its group).
+  const tokenGuest = prefillToken ? db.getGuestByPrefillToken(prefillToken) : null;
+  if (tokenGuest) gid = tokenGuest.group_id;
   const rawRef = req.body.invitedByMemberId ?? (/^\d+$/.test(String(invitedBy)) ? invitedBy : null);
   if (rawRef !== null && rawRef !== undefined && /^\d+$/.test(String(rawRef))) {
     const m = db.getMemberById(Number(rawRef));
@@ -366,7 +360,11 @@ app.post('/api/register', async (req, res) => {
   if (!name || !phone) {
     return res.status(400).json({ error: 'Имя и телефон обязательны' });
   }
-  if (/[\u0590-\u05FF]/.test(name) || /[\u0590-\u05FF]/.test(specialty)) {
+  if (consent !== true) {
+    return res.status(400).json({ error: 'Нужно согласие на получение сообщений в WhatsApp', code: 'consent_required' });
+  }
+  const hebrewGroup = ((groups.getGroup(gid) || {}).default_language) === 'he';
+  if (!hebrewGroup && (/[\u0590-\u05FF]/.test(name) || /[\u0590-\u05FF]/.test(specialty))) {
     return res.status(400).json({ error: 'Hebrew characters not allowed in name or specialty' });
   }
   if (specialty && specialty.length > 50) {
@@ -376,29 +374,40 @@ app.post('/api/register', async (req, res) => {
     return res.status(400).json({ error: 'Пожалуйста, введите имя и фамилию' });
   }
 
-  const meetingDate = (bodyDate && /^\d{2}\/\d{2}\/\d{2}$/.test(bodyDate.trim()) ? bodyDate.trim() : null) || meetingDateFor(gid);
+  const meetingDate = (tokenGuest && tokenGuest.meetingDate) || (bodyDate && /^\d{2}\/\d{2}\/\d{2}$/.test(bodyDate.trim()) ? bodyDate.trim() : null) || meetingDateFor(gid);
 
-  // Deduplication: silently succeed if same name or phone already registered for this meeting
-  const duplicate = db.findDuplicateGuest(meetingDate, phone, name, gid);
-  if (duplicate) return res.json({ success: true, duplicate: true, id: duplicate.id });
+  // Deduplication: a guest who already consented is not registered twice. A record without consent (created from a
+  // letter) is completed by the form instead: the guest checked his data and ticked the box.
+  const dupRow = tokenGuest || db.findDuplicateGuest(meetingDate, phone, name, gid);
+  const dup = dupRow ? db.getGuestById(dupRow.id) : null;
+  if (dup && dup.consent_at) return res.json({ success: true, duplicate: true, id: dup.id });
 
   const isSub       = type === 'sub';
   const firstName   = name.split(' ')[0]; // for WA greeting
 
-  // 1. Save to SQLite — substitutions are pre-marked as paid
-  const id = db.insertGuest({
-    name, phone, specialty, invitedBy, meetingDate, email: email || '',
-    paid:   isSub ? 1 : 0,
-    paidAt: isSub ? new Date().toISOString() : null,
-    guestType: isSub ? 'sub' : 'guest',
-    groupId: gid, invitedByMemberId,
-  });
+  // 1. Save to SQLite — substitutions are pre-marked as paid. The consent of this very request is stored with the guest.
+  const consentAt = new Date().toISOString();
+  let id;
+  if (dup) {
+    id = dup.id;
+    db.updateGuestFromForm(id, { name, phone, specialty, email, invitedBy, invitedByMemberId });
+    db.setGuestConsent(id, CONSENT_VERSION, consentAt);
+  } else {
+    id = db.insertGuest({
+      name, phone, specialty, invitedBy, meetingDate, email: email || '',
+      paid:   isSub ? 1 : 0,
+      paidAt: isSub ? new Date().toISOString() : null,
+      guestType: isSub ? 'sub' : 'guest',
+      groupId: gid, invitedByMemberId, consentAt, consentVersion: CONSENT_VERSION,
+    });
 
-  // 2. Google Sheets — non-blocking
-  const paymentMethod = isSub ? `замена за ${invitedBy || '—'}` : 'онлайн';
-  sheets.appendGuest({ name, phone, specialty, invitedBy, meetingDate, paymentMethod, email: email || '', sheetId: (groups.getGroup(gid) || {}).sheet_id })
-    .then(sheetRow => { if (sheetRow) db.updateSheetRow(id, sheetRow); })
-    .catch(err => console.error('[Sheets] appendGuest failed:', err.message));
+    // 2. Google Sheets — non-blocking (a guest from a letter already has its row)
+    const paymentMethod = isSub ? `замена за ${invitedBy || '—'}` : 'онлайн';
+    sheets.appendGuest({ name, phone, specialty, invitedBy, meetingDate, paymentMethod, email: email || '', sheetId: (groups.getGroup(gid) || {}).sheet_id })
+      .then(sheetRow => { if (sheetRow) db.updateSheetRow(id, sheetRow); })
+      .catch(err => console.error('[Sheets] appendGuest failed:', err.message));
+  }
+  const msgGuest = { id, phone, consent_at: consentAt };   // what the WhatsApp layer checks before any message to a guest
 
   // 3. WhatsApp — different message for substitutions
   const settings  = settingsFor(gid);
@@ -439,13 +448,13 @@ app.post('/api/register', async (req, res) => {
     return fs.existsSync(fp) ? fp : null;
   }
 
-  waFor(gid).sendMessage(phone, waText)
+  waFor(gid).sendToGuest(msgGuest, waText)
     .then(async () => {
       db.markWaSent(id);
       const photoPath = presenterPhotoPath(presenter);
       if (photoPath) {
         const caption = `${presenter.member_name}${presenter.member_profession ? '\n' + presenter.member_profession : ''}`;
-        await waFor(gid).sendImage(phone, photoPath, caption)
+        await waFor(gid).sendImageToGuest(msgGuest, photoPath, caption)
           .catch(err => console.error('[WhatsApp] sendImage (presenter) failed:', err.message));
       }
     })
@@ -455,7 +464,7 @@ app.post('/api/register', async (req, res) => {
   if (settings.confirmation_round1_for === meetingDate || settings.confirmation_round2_for === meetingDate) {
     const confirmMsg = buildConfirmationMessage({ id, name }, settings);
     setTimeout(() => {
-      waFor(gid).sendMessage(phone, confirmMsg)
+      waFor(gid).sendToGuest(msgGuest, confirmMsg)
         .then(() => db.markWaSent(id))
         .catch(err => console.error('[WhatsApp] late-reg confirm failed:', err.message));
     }, 30000); // 30s delay so registration WA goes first
@@ -466,30 +475,23 @@ app.post('/api/register', async (req, res) => {
 
 // ─── Mail intake (BNI Connect "guest registered" emails, piped in by Postfix) ──
 
-function isMeetingInPast(ddmmyy) {
+function isMeetingInPast(ddmmyy, group) {
   const [d, m, y] = ddmmyy.split('/').map(Number);
-  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }); // YYYY-MM-DD
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: (group && group.timezone) || 'Asia/Jerusalem' }); // YYYY-MM-DD
   const meeting = `20${String(y).padStart(2, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   return meeting < today;
 }
 
+// A guest created from a letter: the only automatic side effect is the Google Sheets row (if the group has one).
+// The guest himself is NOT written to: he consents in the form first (see whatsapp.sendToGuest).
 function onIntakeGuestCreated(g) {
-  sheets.appendGuest({
+  return sheets.appendGuest({
     name: g.name, phone: g.phone, specialty: g.specialty, invitedBy: g.invitedBy, meetingDate: g.meetingDate,
     paymentMethod: g.isSub ? `замена за ${g.invitedBy || '—'}` : 'онлайн', email: g.email,
-    sheetId: (groups.getGroup(GROUP1) || {}).sheet_id,
+    sheetId: (groups.getGroup(g.groupId) || {}).sheet_id,
   })
     .then(sheetRow => { if (sheetRow) db.updateSheetRow(g.id, sheetRow); })
     .catch(err => console.error('[Sheets] appendGuest (mail intake) failed:', err.message));
-
-  if (!g.phone || !g.waEnabled || isMeetingInPast(g.meetingDate)) return;
-  const msg = buildIntakeInviteMessage(g, settingsFor(GROUP1), db.getPresentationByDate(g.meetingDate, GROUP1));
-  whatsapp.sendMessage(g.phone, msg)
-    .then(() => {
-      db.markWaSent(g.id);
-      db.setGuestProfileStatus(g.id, 'awaiting');
-    })
-    .catch(err => console.error('[MailIntake] WhatsApp invite failed:', err.message));
 }
 
 function isLocalIntakeRequest(req) {
@@ -506,6 +508,22 @@ function intakeSecretOk(req) {
   return expected.length >= 16 && crypto.timingSafeEqual(h(got), h(expected));
 }
 
+// Letters are routed by the group name in the letter + the inviter (a member of that group); see services/mailIntake.js.
+function mailIntakeDeps() {
+  return {
+    db, groups,
+    defaultGroupId: GROUP1,
+    afterCreate: onIntakeGuestCreated,
+    nextMeetingDate: gid => meetingDateFor(gid),
+    // groups.test_mode (group 1 only, no UI): both messages go to this phone with a service line
+    testPhone: () => process.env.MAIL_INTAKE_TEST_PHONE || '',
+    sendSequence: (gid, ...a) => waFor(gid).sendSequence(...a),
+    isPast: isMeetingInPast,
+    buildNotice: g => buildMailNotice(g, settingsFor(g.groupId)),
+    buildInvite: g => buildMailInviteMessage(g, settingsFor(g.groupId)),
+  };
+}
+
 app.post('/internal/mail-intake', express.raw({ type: () => true, limit: '2mb' }), async (req, res) => {
   if (!isLocalIntakeRequest(req)) return res.status(404).end();
   if (!process.env.MAIL_INTAKE_SECRET) return res.status(503).json({ error: 'MAIL_INTAKE_SECRET not configured' });
@@ -513,26 +531,58 @@ app.post('/internal/mail-intake', express.raw({ type: () => true, limit: '2mb' }
   if (!Buffer.isBuffer(req.body)) return res.status(415).json({ error: 'send raw message with Content-Type: message/rfc822' });
   if (!req.body.length) return res.status(400).json({ error: 'empty body' });
   try {
-    const out = await mailIntake.handleIncomingMail(req.body, {
-      db,
-      nextMeetingDate: () => meetingDateFor(GROUP1),
-      afterCreate: onIntakeGuestCreated,
-      groupId: GROUP1, // mail for other groups needs its own mailbox/link; until then every letter is group 1's
-      autoRegister: () => db.getGroupSetting(GROUP1, 'mail_intake_auto_register') === '1',
-      // Live for every group. Test mode exists only as a server-level switch for group 1 (env MAIL_INTAKE_TEST_PHONE), not a setting.
-      mode: () => (process.env.MAIL_INTAKE_TEST_PHONE ? 'test' : 'prod'),
-      testPhone: () => process.env.MAIL_INTAKE_TEST_PHONE || '',
-      notifyPhone: () => groups.unconfirmedNotifyPhone(GROUP1), // manager = head of the hospitality team
-      sendSequence: (...a) => waFor(GROUP1).sendSequence(...a),
-      isPast: isMeetingInPast,
-      buildInvite: g => buildMailInviteMessage(g, settingsFor(GROUP1)),
-      buildMemberRequest: buildMailMemberRequest,
-    });
+    const out = await mailIntake.handleIncomingMail(req.body, mailIntakeDeps());
     res.json(out);
   } catch (err) {
     console.error('[MailIntake] fatal:', err.stack || err.message);
     res.status(500).json({ error: 'intake failed' });
   }
+});
+
+// The guest form opened from the link of message 2: the data of the letter, only if the group asks for it
+// ("prefill_guest_form") and only until the guest has consented. The token in the link is the key.
+app.get('/api/guest-prefill', (req, res) => {
+  const g = db.getGuestByPrefillToken(req.query.p, req.groupId);
+  const grp = g && groups.getGroup(g.group_id);
+  if (!g || !grp || !grp.prefill_guest_form || g.consent_at) return res.json({});
+  res.json({ name: g.name, phone: g.phone, specialty: g.specialty, email: g.email, invitedBy: g.invitedBy,
+    invitedByMemberId: g.invited_by_member_id, meetingDate: g.meetingDate });
+});
+
+// ─── "Needs review" queue: letters that did not fit a group + inviter (admin; owner-only once roles exist) ─
+app.get('/api/mail-review', (req, res) => {
+  res.json({
+    items: db.listMailReview(),
+    groups: groups.listGroups().filter(g => g.status === 'active').map(g => ({ id: g.id, name: g.name })),
+  });
+});
+
+app.post('/api/mail-review/:id/resolve', async (req, res) => {
+  const row = db.getMailIntakeById(req.params.id);
+  if (!row || row.status !== 'needs_review') return res.status(404).json({ error: 'letter not found in the queue' });
+  const group = groups.getGroup(Number(req.body && req.body.group_id));
+  if (!group) return res.status(400).json({ error: 'group is required' });
+  if (group.status !== 'active') return res.status(400).json({ error: 'group is not active' });
+  const member = db.getMemberById(Number(req.body && req.body.member_id));
+  if (!member || member.group_id !== group.id || !member.active) return res.status(400).json({ error: 'the inviter must be an active member of that group' });
+  const p = row.parsed;
+  const f = { name: p.name || '', phones: p.phones || '', profession: p.profession || '', company: p.company || '', email: p.email || '',
+    type: p.type || '', meetingDates: p.meetingDates || [], groupName: p.groupName || '', invitedBy: p.invitedByRaw || '' };
+  try {
+    const out = await mailIntake.createGuestAndNotify(f, { group, inviter: member }, mailIntakeDeps());
+    db.resolveMailIntake(row.id, { status: out.status, guestId: out.guestId || null, groupId: group.id, notifiedAt: out.notifiedAt || null });
+    res.json({ success: true, status: out.status, guestId: out.guestId || null });
+  } catch (err) {
+    console.error('[MailReview] resolve failed:', err.stack || err.message);
+    res.status(500).json({ error: 'resolve failed' });
+  }
+});
+
+app.post('/api/mail-review/:id/dismiss', (req, res) => {
+  const row = db.getMailIntakeById(req.params.id);
+  if (!row || row.status !== 'needs_review') return res.status(404).json({ error: 'letter not found in the queue' });
+  db.resolveMailIntake(row.id, { status: 'dismissed' });
+  res.json({ success: true });
 });
 
 // ─── Guests API ───────────────────────────────────────────────────────────────
@@ -615,7 +665,7 @@ app.post('/api/guests/:id/confirm', (req, res) => {
   } else {
     db.markConfirmed(guest.id);
     if (guest.wa_enabled && guest.phone && db.claimGuideSent(guest.id)) {
-      waFor(guest.group_id).sendMessage(guest.phone, buildGuestGuideMessage(guest, groupName(guest.group_id)))
+      waFor(guest.group_id).sendToGuest(guest, buildGuestGuideMessage(guest, groupName(guest.group_id)))
         .catch(err => {
           console.error('[GuestGuide] send failed:', err.message);
           db.releaseGuideSent(guest.id);
@@ -638,6 +688,7 @@ app.get('/api/members', (req, res) => {
 app.post('/api/members', (req, res) => {
   const { name, profession, name_he, phone, birthday } = req.body;
   if (!name) return res.status(400).json({ error: 'name обязателен' });
+  if (!db.normalizePhone(phone || '')) return res.status(400).json({ error: 'Телефон участника обязателен' });
   try {
     const id = db.insertMember({ name, profession, name_he, phone, birthday, groupId: req.groupId });
     res.json({ success: true, id });
@@ -657,7 +708,12 @@ app.put('/api/members/reorder', adminAuth, (req, res) => {
 });
 
 app.put('/api/members/:id', (req, res) => {
-  const member = db.updateMember(Number(req.params.id), req.body);
+  let member;
+  try { member = db.updateMember(Number(req.params.id), req.body); }
+  catch (err) {
+    if (/phone is required/.test(err.message)) return res.status(400).json({ error: 'Телефон участника обязателен' });
+    throw err;
+  }
   if (!member) return res.status(404).json({ error: 'Участник не найден' });
   res.json({ success: true, member });
 });

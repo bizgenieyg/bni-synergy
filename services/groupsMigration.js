@@ -29,13 +29,12 @@ const GROUP_SETTING_KEYS = [
   'confirmation_sent_date', 'confirmation_sent_for',
   'confirmation_round1_for', 'confirmation_round1_date', 'confirmation_round2_for', 'confirmation_round2_date',
   'catalog_sent_for',
-  'mail_intake_auto_register',
-];
+  ];
 // Keys that became columns of `groups`.
 const GROUP_COLUMN_KEYS = { meeting_location: 'address', meeting_waze_url: 'waze_url', meeting_zoom_url: 'zoom_url', meeting_type: 'meeting_type' };
 // Defaults of a fresh group (no data copied from group 1).
 const GROUP_SETTING_DEFAULTS = {
-  voting_open: '0', mail_intake_auto_register: '0',
+  voting_open: '0',
 };
 
 const hasTable = (db, t) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
@@ -188,11 +187,44 @@ function moveSettingsToGroup(db) {
 
 // Retired settings (17c): notification phone (recipient = head of the hospitality team) and the BNI Connect
 // mode / test phone (live for every group; test mode is a server env switch). Idempotent.
-const RETIRED_KEYS = ['unconfirmed_notify_phone', 'mail_intake_mode', 'mail_intake_notify_phone', 'mail_mode', 'mail_test_phone'];
+const RETIRED_KEYS = ['mail_intake_auto_register', 'unconfirmed_notify_phone', 'mail_intake_mode', 'mail_intake_notify_phone', 'mail_mode', 'mail_test_phone'];
 function dropRetiredSettings(db) {
   const marks = RETIRED_KEYS.map(() => '?').join(',');
   db.prepare(`DELETE FROM group_settings WHERE key IN (${marks})`).run(...RETIRED_KEYS);
   if (hasTable(db, 'settings')) db.prepare(`DELETE FROM settings WHERE key IN (${marks})`).run(...RETIRED_KEYS);
+}
+
+// Task 17d. Idempotent, runs on every start (ADD COLUMN only, no rebuild, so no backup is needed).
+//  groups: mail_names (names of the group in BNI Connect letters, comma separated), status (draft|active),
+//          test_mode (letters go to the test phone; only group 1, no UI), prefill_guest_form
+//  guests: consent_at / consent_version (the guest's own consent in the form), prefill_token (link letter -> form)
+//  mail_intake: reason (why a letter waits in the "needs review" queue)
+//  members: phone is mandatory (triggers: the old column default '' could not be tightened without a rebuild)
+// Group 1 is seeded once (when the columns appear): it is active, its letter name is its current name.
+function ensureMailGroupSchema(db) {
+  const fresh = !hasColumn(db, 'groups', 'status');
+  const add = (t, c, def) => { if (hasTable(db, t) && !hasColumn(db, t, c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); };
+  add('groups', 'mail_names', "TEXT NOT NULL DEFAULT ''");
+  add('groups', 'status', "TEXT NOT NULL DEFAULT 'draft'");
+  add('groups', 'test_mode', 'INTEGER NOT NULL DEFAULT 0');
+  add('groups', 'prefill_guest_form', 'INTEGER NOT NULL DEFAULT 0');
+  add('guests', 'consent_at', 'TEXT');
+  add('guests', 'consent_version', 'TEXT');
+  add('guests', 'prefill_token', 'TEXT');
+  add('mail_intake', 'reason', "TEXT NOT NULL DEFAULT ''");
+  if (hasTable(db, 'guests')) db.exec('CREATE INDEX IF NOT EXISTS idx_guests_prefill ON guests(prefill_token)');
+  if (fresh) {
+    db.prepare("UPDATE groups SET mail_names = name WHERE mail_names = ''").run();
+    db.prepare("UPDATE groups SET status = 'active', test_mode = 1 WHERE id = ?").run(DEFAULT_GROUP_ID);
+  }
+  if (hasTable(db, 'members')) {
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS members_phone_required_ins BEFORE INSERT ON members
+        WHEN TRIM(COALESCE(NEW.phone, '')) = '' BEGIN SELECT RAISE(ABORT, 'members.phone is required'); END;
+      CREATE TRIGGER IF NOT EXISTS members_phone_required_upd BEFORE UPDATE OF phone ON members
+        WHEN TRIM(COALESCE(NEW.phone, '')) = '' BEGIN SELECT RAISE(ABORT, 'members.phone is required'); END;
+    `);
+  }
 }
 
 // Exact (trimmed) match of guests.invitedBy to members.name inside the guest's group.
@@ -306,6 +338,6 @@ function seedPositionsFromFile(db, file, opts = {}) {
 }
 
 module.exports = {
-  DEFAULT_GROUP_ID, SCHEMA_VERSION, LEGACY_PAYBOX_LINK, GROUP_SETTING_KEYS, GROUP_SETTING_DEFAULTS, moveSettingsToGroup, dropRetiredSettings, RETIRED_KEYS, runMigration, needsMigration, backupBeforeMigration,
+  DEFAULT_GROUP_ID, SCHEMA_VERSION, LEGACY_PAYBOX_LINK, GROUP_SETTING_KEYS, GROUP_SETTING_DEFAULTS, moveSettingsToGroup, dropRetiredSettings, RETIRED_KEYS, ensureMailGroupSchema, runMigration, needsMigration, backupBeforeMigration,
   seedPositions, seedPositionsFromFile, fillInvitedByIds, hasColumn, hasTable,
 };

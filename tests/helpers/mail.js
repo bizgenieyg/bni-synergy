@@ -1,6 +1,8 @@
 'use strict';
 
 // Synthetic, depersonalised BNI Connect-style emails + DKIM signing for tests.
+// The sentence naming the group follows the structure of REAL letters (checked on 65 real letters of group 1):
+//   "<guest> עתיד/ה להשתתף במפגש קבוצת <GROUP NAME> בתאריך <date>."  (SYNTHETIC names/data, real structure)
 const crypto = require('crypto');
 const { dkimSign } = require('mailauth');
 
@@ -19,11 +21,13 @@ function makeResolver(domains) {
 
 const b64 = s => Buffer.from(s, 'utf8').toString('base64').replace(/.{76}/g, '$&\r\n');
 
-function bniHtml({ name, company, profession, phones, email, invitedBy, type, date }) {
+function bniHtml({ name, company, profession, phones, email, invitedBy, type, date, groupName }) {
   return `<html><body dir="rtl">
 <table><tr><td>
 <p>שלום יורי,</p>
-<p>נרשם אורח לפגישה בתאריך <b>${date}</b> בשעה 07:30.</p>
+${groupName
+  ? `<p><b>${name}</b> עתיד/ה להשתתף במפגש קבוצת &nbsp;<strong><span>${groupName}</span></strong>&nbsp;בתאריך <strong>${date}</strong>.</p>`
+  : `<p>נרשם אורח לפגישה בתאריך <b>${date}</b> בשעה 07:30.</p>`}
 <table>
 <tr><td>שם</td><td>${name}</td></tr>
 <tr><td>חברה</td><td>${company}</td></tr>

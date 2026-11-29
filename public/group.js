@@ -3,7 +3,9 @@
 // A page opened without ?group= is a legacy link and talks to group 1 (the server decides that).
 // Language: group 1 is Russian, other groups default to Hebrew (right-to-left). The pages have Russian
 // text only for now: tr() returns a translation when one exists and the Russian text otherwise, never an empty key.
-var GROUP_PAGE_TEXT = { he: {} };   // { he: { 'Русский текст': 'עברית' } } - filled when the pages are translated
+var GROUP_PAGE_TEXT = { he: {}, en: {
+  'Я согласен(на) получать несколько сообщений в WhatsApp: напоминания и информацию о встрече': 'I agree to receive a few WhatsApp messages: reminders and information about the meeting'
+} };   // { he: { 'Русский текст': 'עברית' } } - filled when the pages are translated
 function tr(lang, ru) { var d = GROUP_PAGE_TEXT[lang]; return (d && Object.prototype.hasOwnProperty.call(d, ru) && d[ru]) ? d[ru] : ru; }
 function dirFor(lang) { return lang === 'he' ? 'rtl' : 'ltr'; }
 if (typeof module !== 'undefined') module.exports = { tr: tr, dirFor: dirFor };

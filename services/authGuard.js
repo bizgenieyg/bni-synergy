@@ -13,6 +13,7 @@ const PUBLIC_ROUTES = [
   ['GET',  '/api/test'],
   // guest registration / confirmation / voting (guest.html, confirm.html, voting.html)
   ['POST', '/api/register'],
+  ['GET',  '/api/guest-prefill'],
   ['GET',  '/api/guests/:id/public'],
   ['POST', '/api/guests/:id/confirm'],
   ['POST', '/api/voting'],

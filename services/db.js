@@ -112,6 +112,8 @@ const stmtSeedMember = db.prepare(
 const seedAll = db.transaction(() => {
   if (db.prepare('SELECT COUNT(*) c FROM members').get().c > 0) return;
   for (const m of seedMembers) {
+    // a member needs a phone (letters, notifications): entries without one are not seeded
+    if (!String(m.phone || '').trim()) { console.warn(`[Seed] member "${m.name}" has no phone in ${path.basename(SEED_MEMBERS_FILE)}: skipped`); continue; }
     stmtSeedMember.run(m.name, m.profession, m.phone, m.birthday);
   }
 });
@@ -146,23 +148,42 @@ function normalizePhone(phone) {
 
 function insertGuest({ name, phone, specialty, invitedBy, meetingDate, paid = 0, paidAt = null, email = '',
                        waEnabled = 1, source = '', needsReview = 0, guestType = 'guest',
-                       groupId = DEFAULT_GROUP, invitedByMemberId = null }) {
+                       groupId = DEFAULT_GROUP, invitedByMemberId = null, prefillToken = null,
+                       consentAt = null, consentVersion = null }) {
   const id        = randomUUID();
   const createdAt = new Date().toISOString();
   db.prepare(`
     INSERT INTO guests
       (id, name, firstName, lastName, phone, specialty, invitedBy, meetingDate, paid, paidAt, createdAt, wa_enabled, email,
-       source, needs_review, guest_type, group_id, invited_by_member_id)
-    VALUES (?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       source, needs_review, guest_type, group_id, invited_by_member_id, prefill_token, consent_at, consent_version)
+    VALUES (?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     name.trim(), normalizePhone(phone),
     (specialty || '').trim(), (invitedBy || '').trim(),
     meetingDate, paid, paidAt, createdAt, waEnabled, (email || '').trim(),
     source, needsReview ? 1 : 0, guestType === 'sub' ? 'sub' : 'guest',
-    groupId, invitedByMemberId,
+    groupId, invitedByMemberId, prefillToken, consentAt, consentVersion,
   );
   return id;
+}
+
+// The guest's own consent to WhatsApp messages (given in the guest form). Nothing else counts as consent.
+function setGuestConsent(id, version, at = new Date().toISOString()) {
+  db.prepare('UPDATE guests SET consent_at = ?, consent_version = ? WHERE id = ?').run(at, version, id);
+}
+
+function getGuestByPrefillToken(token, groupId = null) {
+  if (!token || String(token).length < 16) return null;
+  const g = db.prepare('SELECT * FROM guests WHERE prefill_token = ?').get(String(token));
+  return g && (groupId === null || g.group_id === groupId) ? g : null;
+}
+
+// The form overrides what the letter said: the guest checked and may have corrected his data.
+function updateGuestFromForm(id, { name, phone, specialty, email, invitedBy, invitedByMemberId }) {
+  db.prepare(`UPDATE guests SET name = ?, phone = ?, specialty = ?, email = ?, wa_enabled = 1,
+    invitedBy = COALESCE(NULLIF(?, ''), invitedBy), invited_by_member_id = COALESCE(?, invited_by_member_id) WHERE id = ?`)
+    .run(name.trim(), normalizePhone(phone), (specialty || '').trim(), (email || '').trim(), (invitedBy || '').trim(), invitedByMemberId ?? null, id);
 }
 
 function findGuestByDatePhone(meetingDate, phone, groupId = DEFAULT_GROUP) {
@@ -203,9 +224,23 @@ function claimMailIntake(messageId, rawPath = '', groupId = DEFAULT_GROUP) {
   }
 }
 
-function finishMailIntake(messageId, { status, guestId = null, rawPath = '', parsedJson = null, notifiedAt = null }) {
-  db.prepare('UPDATE mail_intake SET status = ?, guest_id = ?, raw_path = ?, parsed_json = ?, notified_at = ? WHERE message_id = ?')
-    .run(status, guestId, rawPath, parsedJson, notifiedAt, messageId);
+function finishMailIntake(messageId, { status, guestId = null, rawPath = '', parsedJson = null, notifiedAt = null, reason = '', groupId = null }) {
+  db.prepare('UPDATE mail_intake SET status = ?, guest_id = ?, raw_path = ?, parsed_json = ?, notified_at = ?, reason = ?, group_id = COALESCE(?, group_id) WHERE message_id = ?')
+    .run(status, guestId, rawPath, parsedJson, notifiedAt, reason, groupId, messageId);
+}
+
+// "Needs review" queue: letters that could not be tied to a group + inviter. Nothing is guessed.
+function listMailReview() {
+  return db.prepare("SELECT id, received_at, status, reason, parsed_json FROM mail_intake WHERE status = 'needs_review' ORDER BY id DESC").all()
+    .map(r => ({ id: r.id, received_at: r.received_at, reason: r.reason, ...JSON.parse(r.parsed_json || '{}') }));
+}
+function getMailIntakeById(id) {
+  const r = db.prepare('SELECT * FROM mail_intake WHERE id = ?').get(Number(id));
+  return r ? { ...r, parsed: JSON.parse(r.parsed_json || '{}') } : null;
+}
+function resolveMailIntake(id, { status, guestId = null, groupId = null, notifiedAt = null }) {
+  db.prepare('UPDATE mail_intake SET status = ?, guest_id = ?, group_id = COALESCE(?, group_id), notified_at = ? WHERE id = ?')
+    .run(status, guestId, groupId, notifiedAt, Number(id));
 }
 
 // Was a message already sent for this guest (normalized phone + meeting date; name if the letter has no phone)?
@@ -362,7 +397,14 @@ function getMemberById(id) {
   return db.prepare('SELECT * FROM members WHERE id = ?').get(id);
 }
 
+function requirePhone(phone) {
+  const p = normalizePhone(phone || '');
+  if (!p) throw new Error('members.phone is required');
+  return p;
+}
+
 function insertMember({ name, profession, profession_he, name_he, phone, birthday, groupId = DEFAULT_GROUP }) {
+  requirePhone(phone);
   const createdAt = new Date().toISOString();
   const info = db.prepare(
     `INSERT INTO members (name, profession, profession_he, name_he, phone, birthday, active, createdAt, group_id)
@@ -374,6 +416,7 @@ function insertMember({ name, profession, profession_he, name_he, phone, birthda
 function updateMember(id, { name, profession, profession_he, name_he, phone, birthday, active }) {
   const current = getMemberById(id);
   if (!current) return null;
+  requirePhone(phone ?? current.phone);
   db.prepare(
     `UPDATE members SET
        name          = ?,
@@ -408,6 +451,7 @@ function updateMemberPhoto(id, filename) {
 function updateMemberProfile(id, { profession, phone, birthday }) {
   const current = getMemberById(id);
   if (!current) return null;
+  requirePhone(phone ?? current.phone);
   db.prepare(
     'UPDATE members SET profession = ?, phone = ?, birthday = ? WHERE id = ?'
   ).run(
@@ -969,6 +1013,7 @@ const migrationResult = groupsMigration.runMigration(db, {
 });
 // Task 17c: retired settings are removed (see groupsMigration.dropRetiredSettings).
 groupsMigration.dropRetiredSettings(db);
+groupsMigration.ensureMailGroupSchema(db);
 groupsMigration.seedPositionsFromFile(db, path.join(__dirname, '..', 'scripts', 'positions-he.json'));
 
 module.exports = {
@@ -977,6 +1022,9 @@ module.exports = {
   db,
   // guests
   insertGuest,
+  setGuestConsent,
+  getGuestByPrefillToken,
+  updateGuestFromForm,
   updateSheetRow,
   updateGuestSpecialty,
   markWaSent,
@@ -998,6 +1046,9 @@ module.exports = {
   setGuestProfileStatus,
   claimMailIntake,
   finishMailIntake,
+  listMailReview,
+  getMailIntakeById,
+  resolveMailIntake,
   findSentIntake,
   getTotalCount,
   normalizePhone,
