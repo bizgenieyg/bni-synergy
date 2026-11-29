@@ -523,7 +523,6 @@ app.post('/internal/mail-intake', express.raw({ type: () => true, limit: '2mb' }
       mode: () => (process.env.MAIL_INTAKE_TEST_PHONE ? 'test' : 'prod'),
       testPhone: () => process.env.MAIL_INTAKE_TEST_PHONE || '',
       notifyPhone: () => groups.unconfirmedNotifyPhone(GROUP1), // manager = head of the hospitality team
-      checkWhatsApp: (...a) => waFor(GROUP1).checkNumberExists(...a),
       sendSequence: (...a) => waFor(GROUP1).sendSequence(...a),
       isPast: isMeetingInPast,
       buildInvite: g => buildMailInviteMessage(g, settingsFor(GROUP1)),

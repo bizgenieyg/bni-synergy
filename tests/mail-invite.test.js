@@ -19,7 +19,6 @@ const TESTER = '972523695741';    // MAIL_INTAKE_TEST_PHONE (test mode)
 const sent = [];                     // [to, texts[]]
 let mode = 'test';
 let failSend = false;
-let existsFn = () => true;
 const guestsBefore = () => db.db.prepare('SELECT COUNT(*) c FROM guests').get().c;
 
 const deps = {
@@ -29,7 +28,6 @@ const deps = {
   notifyPhone: () => MANAGER,
   testPhone: () => TESTER,
   isPast: d => d === '01/01/20',
-  checkWhatsApp: async phone => existsFn(phone),
   sendSequence: async (to, texts) => { if (failSend) throw new Error('Session status is not as expected'); sent.push([to, texts]); },
   buildInvite: g => `INVITE:${g.name}:${g.meetingDate}`,
   buildMemberRequest: g => `REQ:${g.memberName}:${g.guestName}`,
@@ -53,16 +51,18 @@ const G = {
 };
 const mail = (over, id) => buildMail({ html: bniHtml({ ...G, ...over }), messageId: id });
 
-test('A (test mode): guest has WhatsApp -> ONE message, to the manager, with the service line', async () => {
+test('test mode: guest with a phone is NOT written to; two messages go to the test phone with the service line', async () => {
   const out = await run(await mail({}, 'a1@test'));
   assert.equal(out.status, 'sent_test');
-  assert.equal(out.branch, 'A');
+  assert.equal(out.branch, 'B');
   assert.equal(sent.length, 1);
-  assert.equal(last()[0], TESTER);
-  assert.deepEqual(last()[1], ['🧪 ТЕСТ → гость | Гость | Пригласил: Артур Блаер\nINVITE:Test Guest:20/10/26']);
+  const [to, texts] = last();
+  assert.equal(to, TESTER);
+  assert.equal(texts.length, 2);
+  assert.ok(!sent.some(([t]) => t === '972545551234'));        // never the guest
   const r = row('a1@test');
   assert.equal(r.status, 'sent_test');
-  assert.equal(JSON.parse(r.parsed_json).branch, 'A');
+  assert.equal(JSON.parse(r.parsed_json).branch, 'B');
   assert.equal(guestsBefore(), 0);
 });
 
@@ -73,17 +73,6 @@ test('B (test mode): no phone in the letter -> two messages in order (request, i
   assert.equal(texts.length, 2);
   const line = '🧪 ТЕСТ → участник Артур, 972501110001 | Гость | Пригласил: Артур Блаер';
   assert.deepEqual(texts, [`${line}\nREQ:Артур:No Phone`, `${line}\nINVITE:No Phone:20/10/26`]);
-});
-
-test('B: number not in WhatsApp (numberExists=false) and failed check both go to branch B', async () => {
-  existsFn = () => false;
-  const o1 = await run(await mail({ name: 'Not In WA', phones: '0545550010' }, 'b2@test'));
-  assert.equal(o1.branch, 'B');
-  existsFn = () => { throw new Error('WAHA down'); };
-  const o2 = await run(await mail({ name: 'Check Fails', phones: '0545550011' }, 'b3@test'));
-  assert.equal(o2.branch, 'B');
-  assert.equal(JSON.parse(row('b3@test').parsed_json).numberExists, null);
-  existsFn = () => true;
 });
 
 test('C: inviter not found, or found without phone -> two messages to the manager, flagged', async () => {
@@ -100,15 +89,10 @@ test('C: inviter not found, or found without phone -> two messages to the manage
 });
 
 test('phones: landline-only is accepted, mobile 05x beats a landline', async () => {
-  existsFn = p => p === '972545550020';
   await run(await mail({ name: 'Mixed', phones: '03-555-1234, 054-555-0020' }, 'p1@test'));
   assert.equal(JSON.parse(row('p1@test').parsed_json).phone, '972545550020');
-  assert.equal(JSON.parse(row('p1@test').parsed_json).branch, 'A');
-  existsFn = () => false;
   await run(await mail({ name: 'Landline', phones: '03-555-1235' }, 'p2@test'));
   assert.equal(JSON.parse(row('p2@test').parsed_json).phone, '97235551235');
-  assert.equal(JSON.parse(row('p2@test').parsed_json).branch, 'B');
-  existsFn = () => true;
   assert.deepEqual(intake.pickPhone('072-123-4567', db).all, ['972721234567']);
 });
 
@@ -136,13 +120,12 @@ test('WhatsApp unavailable: send_failed, letter saved; a retry of the same guest
   assert.equal((await run(await mail({ name: 'Retry', phones: '0545550040' }, 'f1-retry@test'))).status, 'sent_test');
 });
 
-test('prod mode: A -> guest, B -> member (no service line), C -> manager with ⚠️; test records do not block prod', async () => {
+test('prod mode: always two messages to the inviting member (never the guest); unknown inviter -> manager with ⚠️; test records do not block prod', async () => {
   mode = 'prod';
   const before = sent.length;
   // same guest as the first test (already sent in test mode) must now be sent for real
-  assert.equal((await run(await mail({}, 'pa@test'))).status, 'sent_guest');
-  assert.deepEqual(last(), ['972545551234', ['INVITE:Test Guest:20/10/26']]);
-
+  assert.equal((await run(await mail({}, 'pa@test'))).status, 'sent_member');
+  assert.deepEqual(last(), ['972501110001', ['REQ:Артур:Test Guest', 'INVITE:Test Guest:20/10/26']]);
   assert.equal((await run(await mail({ name: 'Prod B', phones: '' }, 'pb@test'))).status, 'sent_member');
   assert.deepEqual(last(), ['972501110001', ['REQ:Артур:Prod B', 'INVITE:Prod B:20/10/26']]);
 
@@ -151,6 +134,7 @@ test('prod mode: A -> guest, B -> member (no service line), C -> manager with �
   assert.equal(to, MANAGER);
   assert.match(texts[0], /^⚠️ ПЕРЕШЛИТЕ ВРУЧНУЮ → участник מישהו לא ידוע \(не найден в списке ⚠️\) \| Гость \| Пригласил: מישהו לא ידוע ⚠️\nREQ:/);
   assert.equal(sent.length, before + 3);
+  assert.ok(!sent.slice(before).some(([t]) => t === '972545551234'));   // the guest's own number is never used
 
   // repeated letter in prod: nothing
   assert.equal((await run(await mail({}, 'pa-again@test'))).status, 'duplicate');
@@ -174,7 +158,7 @@ test('one log line per letter with masked recipient', async () => {
   console.log = (...a) => logs.push(a.join(' '));
   try { await run(await mail({ name: 'Log Guest', phones: '0545550050' }, 'log@test')); }
   finally { console.log = orig; }
-  assert.ok(logs.some(l => l === '[MailIntake] branch=A mode=test to=972***5741 status=sent_test'), logs.join('\n'));
+  assert.ok(logs.some(l => l === '[MailIntake] branch=B mode=test to=972***5741 status=sent_test'), logs.join('\n'));
 });
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

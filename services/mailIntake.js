@@ -156,9 +156,10 @@ function serviceLine({ prefix, target, info }) {
 
 /**
  * Last step for a BNI guest letter (no guest record is created):
- *   A: guest has a WhatsApp number  -> invitation to the guest
- *   B: no number in WhatsApp         -> two messages to the inviting member (ask to forward + invitation)
- *   C: inviter unknown / no phone    -> the same two messages to the manager, marked ⚠️
+ * The guest is NEVER written to directly: he consents in the form first. The inviting member always gets two messages
+ * (ask to forward + invitation); his phone comes from the group's members.
+ *   B: inviter found among the group's members -> two messages to him
+ *   C: inviter's name matches nobody (safety net) -> the same two messages to the manager, marked ⚠️
  * Mode `prod` sends for real (every group). Mode `test` (server env MAIL_INTAKE_TEST_PHONE, group 1 only for now) sends
  * everything to that phone with a service line first. The manager (branch C) is the head of the group's hospitality team.
  */
@@ -188,18 +189,10 @@ async function sendInvitations(f, deps) {
     return { status: 'duplicate', reason: 'already sent for this guest', parsedJson: JSON.stringify(base) };
   }
 
-  let numberExists = null;
-  if (phone) {
-    try { numberExists = await deps.checkWhatsApp(phone); }
-    catch (err) { console.error('[MailIntake] WhatsApp number check failed:', err.message); }
-  }
-
   const memberFirst = inviter ? inviter.name.trim().split(/\s+/)[0] : '';
   let branch, to, texts, serviceTarget;
   const invite = deps.buildInvite({ name: f.name, meetingDate });
-  if (phone && numberExists === true) {
-    branch = 'A'; to = phone; texts = [invite]; serviceTarget = 'гость';
-  } else if (inviter && inviter.phone) {
+  if (inviter && inviter.phone) {
     branch = 'B'; to = inviter.phone; texts = [deps.buildMemberRequest({ memberName: memberFirst, guestName: f.name }), invite];
     serviceTarget = `участник ${memberFirst}, ${inviter.phone}`;
   } else {
@@ -209,7 +202,7 @@ async function sendInvitations(f, deps) {
       : `участник ${f.invitedBy || '—'} (не найден в списке ⚠️)`;
   }
 
-  const parsedJson = JSON.stringify({ ...base, branch, numberExists, to });
+  const parsedJson = JSON.stringify({ ...base, branch, to });
   let status;
   if (mode === 'test') {
     const line = serviceLine({ prefix: '🧪 ТЕСТ', target: serviceTarget, info });
@@ -220,7 +213,7 @@ async function sendInvitations(f, deps) {
     texts = texts.map(t => `${line}\n${t}`);
     status = 'sent_fallback';
   } else {
-    status = branch === 'A' ? 'sent_guest' : 'sent_member';
+    status = 'sent_member';
   }
 
   if (!to) {
