@@ -15,7 +15,7 @@ const intake = require('../services/mailIntake');
 const { makeResolver, buildMail, bniHtml } = require('./helpers/mail');
 
 const MANAGER = '972528191040';   // head of the hospitality team (branch C)
-const TESTER = '972523695741';    // group's mail_test_phone (test mode)
+const TESTER = '972523695741';    // MAIL_INTAKE_TEST_PHONE (test mode)
 const sent = [];                     // [to, texts[]]
 let mode = 'test';
 let failSend = false;

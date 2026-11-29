@@ -159,12 +159,12 @@ function serviceLine({ prefix, target, info }) {
  *   A: guest has a WhatsApp number  -> invitation to the guest
  *   B: no number in WhatsApp         -> two messages to the inviting member (ask to forward + invitation)
  *   C: inviter unknown / no phone    -> the same two messages to the manager, marked ⚠️
- * Mode `test` (default) sends everything to the group's test phone with a service line first; mode `prod` sends for real.
- * The manager (branch C) is the head of the group's hospitality team; the test phone is the group's mail_test_phone.
+ * Mode `prod` sends for real (every group). Mode `test` (server env MAIL_INTAKE_TEST_PHONE, group 1 only for now) sends
+ * everything to that phone with a service line first. The manager (branch C) is the head of the group's hospitality team.
  */
 async function sendInvitations(f, deps) {
   const { db } = deps;
-  const mode = deps.mode && deps.mode() === 'prod' ? 'prod' : 'test';
+  const mode = deps.mode && deps.mode() === 'test' ? 'test' : 'prod';
   const manager = (deps.notifyPhone && deps.notifyPhone()) || '';
   const testPhone = (deps.testPhone && deps.testPhone()) || '';
 
@@ -224,7 +224,7 @@ async function sendInvitations(f, deps) {
   }
 
   if (!to) {
-    const what = mode === 'test' ? 'test phone (mail_test_phone) is not set' : 'no head of the hospitality team assigned';
+    const what = mode === 'test' ? 'test phone (MAIL_INTAKE_TEST_PHONE) is not set' : 'no head of the hospitality team assigned';
     console.error(`[MailIntake] ${what} for this group: nothing sent`);
     return { status: 'send_failed', branch, reason: what, parsedJson };
   }

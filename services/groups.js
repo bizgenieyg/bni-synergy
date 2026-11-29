@@ -183,18 +183,9 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
     return '';
   }
 
-  function hasNotifyHead(groupId = DEFAULT_GROUP_ID) {
-    return !!db.prepare(`
-      SELECT 1 FROM member_positions mp
-      JOIN positions p ON p.id = mp.position_id
-      JOIN members m ON m.id = mp.member_id
-      WHERE p.group_id = ? AND m.group_id = ? AND p.notify_unconfirmed = 1 AND mp.is_head = 1 AND m.active = 1 AND TRIM(m.phone) != ''
-      LIMIT 1`).get(groupId, groupId);
-  }
-
   return {
     getGroup, getGroupBySlug, listGroups, groupOfMember, updateGroup, createGroup, meetingTime, meetingDateFor, scheduleIsSet, publicGroup,
-    listPositions, memberPositionsMap, setMemberPositions, unconfirmedNotifyPhone, hasNotifyHead,
+    listPositions, memberPositionsMap, setMemberPositions, unconfirmedNotifyPhone,
   };
 }
 

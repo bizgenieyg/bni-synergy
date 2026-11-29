@@ -122,6 +122,7 @@ WAHA_SESSION=bni-synergy
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Service account email |
 | `GOOGLE_PRIVATE_KEY` | Private key from service account JSON |
 | `WAHA_URL` | WAHA server URL (default: `http://localhost:3001`) |
+| `MAIL_INTAKE_TEST_PHONE` | Optional. If set, BNI Connect letters go in test mode: every message goes to this number with a service line (group 1 only). Unset = live for all groups |
 | `WAHA_SESSION` | WAHA session name (default: `default`) |
 | `DB_PATH` | SQLite file path (default: `./data/guests.db`) |
 

@@ -967,11 +967,8 @@ const migrationResult = groupsMigration.runMigration(db, {
   backupsDir: process.env.BACKUP_DIR || path.join(dir, '..', 'backups'),
   backup: dbFileExisted,
 });
-// Task 17c: the notification phone is retired (recipient = head of the hospitality team); the BNI Connect
-// settings get their final names. Idempotent: old name -> new name, values kept; group 1 is `test` only if unset.
-db.prepare("DELETE FROM group_settings WHERE key = 'unconfirmed_notify_phone'").run();
-db.prepare("DELETE FROM settings WHERE key IN ('unconfirmed_notify_phone', 'mail_intake_mode', 'mail_intake_notify_phone')").run();
-groupsMigration.renameMailSettings(db);
+// Task 17c: retired settings are removed (see groupsMigration.dropRetiredSettings).
+groupsMigration.dropRetiredSettings(db);
 groupsMigration.seedPositionsFromFile(db, path.join(__dirname, '..', 'scripts', 'positions-he.json'));
 
 module.exports = {

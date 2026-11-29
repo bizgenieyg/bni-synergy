@@ -408,28 +408,23 @@ test('dashboard has no meeting-format / notifications / BNI Connect blocks; reti
     if (/mail_intake_notify_phone/.test(text) && !/DELETE FROM/.test(text)) bad.push(f);
   }
   assert.deepEqual(bad, []);
-  // BNI Connect settings live in "Group settings", not on the dashboard
-  assert.match(app, /saveMail\('mail_mode'/);
-  const dash = app.slice(app.indexOf('function Dashboard'), app.indexOf('KPI Cards'));
-  assert.ok(!/bniLetters|mail_mode|mail_test_phone/.test(dash));
+  // the BNI Connect section is gone everywhere: no UI, no group settings; test mode is only a server env switch
+  for (const w of ['bniLetters', 'mail_mode', 'mail_test_phone', 'saveMail', 'noHospitalityHead', 'notify_head_missing'])
+    assert.ok(!app.includes(w), `App.tsx still has ${w}`);
   assert.ok(!/972523695741/.test(app));
-  assert.equal(mig.GROUP_SETTING_DEFAULTS.mail_mode, 'battle'); // new groups work live; group 1 keeps its stored value
+  const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  assert.match(srv, /process\.env\.MAIL_INTAKE_TEST_PHONE \? 'test' : 'prod'/);
   assert.ok(!mig.GROUP_SETTING_KEYS.includes('unconfirmed_notify_phone'));
 });
 
-test('old mail settings are renamed with their values (group 1 keeps live mode + test phone; default test only if unset)', () => {
-  const put = (k, v) => dbm.db.prepare('INSERT OR REPLACE INTO group_settings (group_id, key, value) VALUES (1, ?, ?)').run(k, v);
-  const get = k => (dbm.db.prepare("SELECT value FROM group_settings WHERE group_id = 1 AND key = ?").get(k) || {}).value;
-  put('mail_intake_mode', 'prod'); put('mail_intake_notify_phone', '972500000001');
-  dbm.db.prepare("DELETE FROM group_settings WHERE group_id = 1 AND key IN ('mail_mode', 'mail_test_phone')").run();
-  mig.renameMailSettings(dbm.db);
-  assert.equal(get('mail_mode'), 'battle');
-  assert.equal(get('mail_test_phone'), '972500000001');
-  assert.equal(get('mail_intake_mode'), undefined);
-  mig.renameMailSettings(dbm.db);                    // second run changes nothing
-  assert.equal(get('mail_mode'), 'battle');
-  dbm.db.prepare("DELETE FROM group_settings WHERE group_id = 1 AND key = 'mail_mode'").run();
-  mig.renameMailSettings(dbm.db);
-  assert.equal(get('mail_mode'), 'test');            // no stored value -> test
-  assert.equal(dbm.getGroupSetting(B, 'mail_mode'), 'battle'); // a new group works live from the start
+test('retired settings (notification phone, BNI Connect mode/test phone) are deleted, nothing else', () => {
+  const put = (g, k, v) => dbm.db.prepare('INSERT OR REPLACE INTO group_settings (group_id, key, value) VALUES (?, ?, ?)').run(g, k, v);
+  const has = k => dbm.db.prepare('SELECT COUNT(*) c FROM group_settings WHERE key = ?').get(k).c;
+  for (const k of mig.RETIRED_KEYS) { put(1, k, 'x'); put(B, k, 'y'); }
+  put(1, 'voting_open', '1');
+  mig.dropRetiredSettings(dbm.db);
+  for (const k of mig.RETIRED_KEYS) assert.equal(has(k), 0, k);
+  assert.equal(dbm.getGroupSetting(1, 'voting_open'), '1');
+  mig.dropRetiredSettings(dbm.db);                    // idempotent
+  assert.ok(!('mail_mode' in mig.GROUP_SETTING_DEFAULTS));
 });

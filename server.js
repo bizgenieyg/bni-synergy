@@ -519,8 +519,9 @@ app.post('/internal/mail-intake', express.raw({ type: () => true, limit: '2mb' }
       afterCreate: onIntakeGuestCreated,
       groupId: GROUP1, // mail for other groups needs its own mailbox/link; until then every letter is group 1's
       autoRegister: () => db.getGroupSetting(GROUP1, 'mail_intake_auto_register') === '1',
-      mode: () => (db.getGroupSetting(GROUP1, 'mail_mode') === 'battle' ? 'prod' : 'test'), // group setting test|battle
-      testPhone: () => db.getGroupSetting(GROUP1, 'mail_test_phone') || '',
+      // Live for every group. Test mode exists only as a server-level switch for group 1 (env MAIL_INTAKE_TEST_PHONE), not a setting.
+      mode: () => (process.env.MAIL_INTAKE_TEST_PHONE ? 'test' : 'prod'),
+      testPhone: () => process.env.MAIL_INTAKE_TEST_PHONE || '',
       notifyPhone: () => groups.unconfirmedNotifyPhone(GROUP1), // manager = head of the hospitality team
       checkWhatsApp: (...a) => waFor(GROUP1).checkNumberExists(...a),
       sendSequence: (...a) => waFor(GROUP1).sendSequence(...a),
@@ -800,7 +801,6 @@ app.put('/api/settings', adminAuth, (req, res) => {
     if (r.error) return res.status(400).json({ error: r.error });
     return res.json({ success: true });
   }
-  if (key === 'mail_mode' && !['test', 'battle'].includes(value)) return res.status(400).json({ error: 'mail_mode must be test or battle' });
   if (GROUP_STATE_KEYS.has(key)) { db.setGroupSetting(req.groupId, key, value ?? ''); return res.json({ success: true }); }
   return res.status(400).json({ error: `unknown setting key "${key}"` });
 });
@@ -811,7 +811,7 @@ app.get('/api/group', (req, res) => {
   const g = groups.getGroup(req.groupId);
   if (!g) return res.status(404).json({ error: 'group not found' });
   const { waha_session, ...rest } = g;
-  res.json({ ...rest, waha_session, next_meeting: meetingDateFor(req.groupId), schedule_set: groups.scheduleIsSet(req.groupId), notify_head_missing: !groups.hasNotifyHead(req.groupId) });
+  res.json({ ...rest, waha_session, next_meeting: meetingDateFor(req.groupId), schedule_set: groups.scheduleIsSet(req.groupId) });
 });
 
 app.put('/api/group', (req, res) => {

@@ -327,7 +327,6 @@ test('unconfirmed-guests recipient: head of the notifying position only, no fall
   dbm.db.prepare("INSERT OR REPLACE INTO group_settings (group_id, key, value) VALUES (1, 'unconfirmed_notify_phone', '972509999999')").run();
   logs.length = 0;
   assert.equal(groups.unconfirmedNotifyPhone(1), ''); // nobody assigned: the old setting is NOT used
-  assert.equal(groups.hasNotifyHead(1), false);
   assert.ok(logs.some(l => l.includes('hospitality')));
 
   groups.setMemberPositions(aid, [{ position_id: chair.id, is_head: 1 }]);                  // chair does not notify
@@ -336,7 +335,6 @@ test('unconfirmed-guests recipient: head of the notifying position only, no fall
   groups.setMemberPositions(bid, [{ position_id: vp.id, is_head: 1 }]);                     // head of the notifying position
   logs.length = 0;
   assert.equal(groups.unconfirmedNotifyPhone(1), '972502222222');
-  assert.equal(groups.hasNotifyHead(1), true);
   assert.equal(logs.length, 0);
   dbm.setMemberActive(bid, 0);                                                              // inactive head is skipped
   assert.equal(groups.unconfirmedNotifyPhone(1), '');
