@@ -37,7 +37,7 @@ const toGuest = phone => received.filter(m => m.body.chatId === `${phone}@c.us`)
 
 let server, base;
 const j = async (p, opts = {}) => { const r = await fetch(base + p, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } }); return { status: r.status, body: await r.json().catch(() => null) }; };
-const adminH = () => ({ Authorization: 'Bearer ' + auth.makeStaticToken('consent-pw') });
+const adminH = () => ({ Authorization: 'Bearer ' + auth.makeStaticToken('consent-pw'), 'X-Group-Id': '1' });
 const post = (p, body, headers) => j(p, { method: 'POST', body: JSON.stringify(body), headers });
 const wait = ms => new Promise(r => setTimeout(r, ms));
 

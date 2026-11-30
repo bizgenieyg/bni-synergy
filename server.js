@@ -29,7 +29,7 @@ const app  = express();
 const PORT = process.env.PORT || 3000;
 
 // ─── Groups ───────────────────────────────────────────────────────────────────
-// Group data lives in `groups`; admin routes work on req.groupId (group 1 unless ?group_id= is given),
+// Group data lives in `groups`; admin routes work on req.groupId (X-Group-Id / ?group_id= is mandatory),
 // public routes find the group from the member's ref or ?group=<slug>. WhatsApp uses the group's WAHA session.
 
 const groups = groupsService.createGroups(db, { log: m => console.warn(m) });
@@ -286,8 +286,11 @@ app.use('/api', auth.guard);
 //  - admin: header X-Group-Id (the admin UI sends it with every request) or ?group_id=<n>; it must be a number of an
 //    existing group, otherwise 400/404. Whoever is not admin cannot choose a group this way.
 //  - public: ?group=<slug>.
-// An unknown group is an error (404), never silently replaced by group 1. A request with NO group at all is a legacy
-// link/page from before groups existed and means group 1; every link the system sends out carries ?group=<slug>.
+// An unknown group is an error (404), never silently replaced by group 1. An ADMIN request without a group is an error
+// too (400): there is no "default group" for the admin, a forgotten header must not move data between groups. The only
+// admin routes that need no group are the list/creation of groups themselves. A PUBLIC request without a group is a
+// legacy guest link from before groups existed (it resolves through its guest token/ref, else group 1); every link the
+// system sends out carries ?group=<slug>.
 // An admin request that names a group may only touch rows of THAT group: ids of members/guests/... of another group are 404.
 app.use('/api', (req, res, next) => {
   const q = req.query;
@@ -307,8 +310,10 @@ app.use('/api', (req, res, next) => {
     req.groupId = g.id;
     return next();
   }
-  req.groupId = GROUP1;       // legacy: no group in the request
-  req.groupImplicit = true;
+  if (isAdmin && !(req.path === '/groups' && (req.method === 'GET' || req.method === 'POST'))) {
+    return res.status(400).json({ error: 'group_id is required (header X-Group-Id or ?group_id=)' });
+  }
+  req.groupId = GROUP1;       // public legacy link without a group, or the group-less /api/groups
   next();
 });
 

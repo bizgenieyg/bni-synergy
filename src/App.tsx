@@ -593,7 +593,7 @@ function MemberModal({ member, positions, assigned, onClose, onSaved }:
         const token = localStorage.getItem('admin_token') || ''
         const pr = await fetch(`/api/members/${savedMember.id}/photo`, {
           method: 'POST', body: fd,
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(selectedGroupId ? { 'X-Group-Id': selectedGroupId } : {}) },
         })
         const pd = await pr.json()
         if (pd.url) savedMember.photo = pd.url.replace('/uploads/', '')
@@ -3385,17 +3385,6 @@ export default function App() {
   const { t, i18n } = useTranslation()
   const isRtl = i18n.language === 'he'
   const [authed, setAuthed] = useState(() => !!localStorage.getItem('admin_token'))
-  // The interface language is the user's own choice, stored in THIS browser only. The group's default
-  // language is used only when the browser has no choice yet (a new visitor); it is never written back.
-  useEffect(() => {
-    if (!authed) return
-    let saved: string | null = null
-    try { saved = localStorage.getItem('lang') } catch { /* no storage */ }
-    if (saved) return
-    api('/api/group').then(r => r.json()).then(g => {
-      if (g && ['ru', 'en', 'he'].includes(g.default_language) && g.default_language !== i18n.language) i18n.changeLanguage(g.default_language)
-    }).catch(() => {})
-  }, [authed])
   // Groups of the owner; the selected one is sent with every request. Screens are re-created on a switch.
   const [groupList, setGroupList] = useState<GroupRow[] | null>(null)
   const [groupId, setGroupId] = useState<number | null>(null)
@@ -3418,6 +3407,17 @@ export default function App() {
     select: selectGroup, reload: reloadGroups, create: () => setCreateOpen(true),
   }), [groupList, groupId, selectGroup, reloadGroups])
 
+  // The interface language is the user's own choice, stored in THIS browser only. The group's default
+  // language is used only when the browser has no choice yet (a new visitor); it is never written back.
+  useEffect(() => {
+    if (!authed || groupId === null) return
+    let saved: string | null = null
+    try { saved = localStorage.getItem('lang') } catch { /* no storage */ }
+    if (saved) return
+    api('/api/group').then(r => r.json()).then(g => {
+      if (g && ['ru', 'en', 'he'].includes(g.default_language) && g.default_language !== i18n.language) i18n.changeLanguage(g.default_language)
+    }).catch(() => {})
+  }, [authed, groupId])
   const [section, setSection] = useState<Section>('dashboard')
   const [collapsed, setCollapsed] = useState(false)
   const [inviteForDashboard, setInviteForDashboard] = useState(false)
@@ -3442,7 +3442,7 @@ export default function App() {
 
   // WAHA status polling — every 60 s
   useEffect(() => {
-    if (!authed) return
+    if (!authed || groupId === null) return
     const check = () =>
       api('/api/waha/status')
         .then(r => r.json())

@@ -113,6 +113,13 @@ test('selector: requests with group_id A neither read nor change data of B, and 
   assert.equal(groups.getGroup(B).name, nameB);
 
   // group_id is validated in every admin request
+  // an admin request WITHOUT a group is an error, never "group 1": every admin route except the list/creation of groups
+  for (const path of ['/api/members', '/api/guests', '/api/group', '/api/group/readiness', '/api/settings', '/api/waha/status']) {
+    const r = await j(path, { headers: adminH() });
+    assert.equal(r.status, 400, path);
+  }
+  assert.equal((await j('/api/group/status', { method: 'POST', headers: adminH({ 'Content-Type': 'application/json' }), body: JSON.stringify({ status: 'active' }) })).status, 400);
+  assert.equal((await j('/api/groups', { headers: adminH() })).status, 200);       // the group list itself needs no group
   assert.equal((await j('/api/members', { headers: adminH({ 'X-Group-Id': 'abc' }) })).status, 400);
   assert.equal((await j('/api/members', { headers: adminH({ 'X-Group-Id': '9999' }) })).status, 404);
   assert.equal((await j('/api/members', { headers: adminH({ 'X-Group-Id': '-1' }) })).status, 400);
