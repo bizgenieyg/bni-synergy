@@ -71,28 +71,54 @@ function bearer(req) {
   return auth.startsWith('Bearer ') ? auth.slice(7) : '';
 }
 
-function createAuth(password) {
+// Two kinds of staff tokens:
+//  - admin token  (ADMIN_PASSWORD): a group admin. Until roles exist (task 18) it is bound to ONE group, adminGroupId.
+//  - owner token  (OWNER_PASSWORD): the owner of the platform; separate secret, separate derivation. It works on the
+//    /api/owner/* routes and on the group admin routes of ANY group, but only with an explicit group (X-Group-Id).
+// The owner panel is off (every /api/owner/* and /owner is a 404) while OWNER_PASSWORD is empty or equals ADMIN_PASSWORD.
+const OWNER_PREFIX = '/api/owner';
+const makeOwnerToken = password => crypto.createHmac('sha256', password + 'bni-synergy-owner-salt').digest('hex');
+
+function createAuth(password, { ownerPassword = '', adminGroupId = 1 } = {}) {
   if (!password) throw new Error('ADMIN_PASSWORD is required');
   const expected = makeStaticToken(password);
-  const isAdminRequest = req => {
+  const ownerEnabled = !!ownerPassword && ownerPassword !== password;
+  const ownerExpected = ownerEnabled ? makeOwnerToken(ownerPassword) : '';
+  // 'owner' | 'admin' | null
+  const roleOf = req => {
     const t = bearer(req);
-    return t !== '' && safeEqual(t, expected);
+    if (t === '') return null;
+    if (ownerEnabled && safeEqual(t, ownerExpected)) return 'owner';
+    return safeEqual(t, expected) ? 'admin' : null;
   };
+  // any staff token (admin or owner): what "is the caller allowed to see the full data" asks
+  const isAdminRequest = req => roleOf(req) !== null;
   const adminAuth = (req, res, next) => {
     if (!isAdminRequest(req)) return res.status(401).json({ error: 'Unauthorized' });
     next();
   };
   const guard = (req, res, next) => {
     if (req.method === 'OPTIONS') return next();
-    if (isPublicRoute(req.method, (req.baseUrl || '') + (req.path || ''))) return next();
+    const full = normalizePath((req.baseUrl || '') + (req.path || ''));
+    if (full === OWNER_PREFIX || full.startsWith(OWNER_PREFIX + '/')) {
+      const role = roleOf(req);
+      if (role === 'owner') return next();
+      return res.status(role === 'admin' ? 403 : 401).json({ error: role === 'admin' ? 'Forbidden' : 'Unauthorized' });
+    }
+    if (isPublicRoute(req.method, full)) return next();
     return adminAuth(req, res, next);
   };
   return {
     token: expected,
+    ownerEnabled,
+    ownerToken: ownerExpected,
+    adminGroupId,
+    roleOf,
     isAdminRequest,
     adminAuth,
     guard,
     checkPassword: pw => typeof pw === 'string' && safeEqual(pw, password),
+    checkOwnerPassword: pw => ownerEnabled && typeof pw === 'string' && safeEqual(pw, ownerPassword),
   };
 }
 
@@ -147,7 +173,7 @@ const publicMemberProfile = m => pick(m, ['id', 'name', 'profession', 'phone', '
 const publicCatalogMember = m => pick(m, ['id', 'name', 'profession', 'phone', 'photo', 'socials']);
 
 module.exports = {
-  PUBLIC_ROUTES, isPublicRoute, normalizePath, makeStaticToken, createAuth, createLoginLimiter,
+  PUBLIC_ROUTES, isPublicRoute, normalizePath, makeStaticToken, makeOwnerToken, createAuth, createLoginLimiter,
   clientIp, PUBLIC_SETTING_KEYS, filterSettings,
   publicMemberList, publicMemberProfile, publicCatalogMember,
 };

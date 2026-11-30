@@ -7,6 +7,7 @@ export default defineConfig({
   build: {
     outDir: '../../public/dist',
     emptyOutDir: true,
+    rollupOptions: { input: { index: 'src/admin/index.html', owner: 'src/admin/owner.html' } },
   },
   server: {
     proxy: {

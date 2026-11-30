@@ -26,7 +26,8 @@ const groups = createGroups(dbm, { log: () => {} });
 
 const A = 1;
 const B = groups.createGroup({ name: 'Hebrew Group', slug: 'hebrew' }).group.id;
-const adminH = (extra = {}) => ({ Authorization: 'Bearer ' + auth.makeStaticToken('setup-pw'), ...extra });
+const adminH = (extra = {}) => ({ Authorization: 'Bearer ' + auth.makeStaticToken('setup-pw'), ...extra });       // a group admin (bound to group 1)
+const ownerH = (extra = {}) => ({ Authorization: 'Bearer ' + auth.makeOwnerToken('owner-pw'), ...extra });       // the platform owner
 
 // ─── fake WAHA: sessions with a status, create (can fail), records every send ─────────────────────────────
 const sessions = {};          // name -> status
@@ -68,7 +69,7 @@ test('start: fake WAHA and the server', async () => {
   const port = 39800 + Math.floor(Math.random() * 600);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, ['server.js'], { cwd: ROOT, stdio: 'ignore',
-    env: { ...process.env, PORT: String(port), ADMIN_PASSWORD: 'setup-pw', WAHA_URL: `http://127.0.0.1:${wahaPort}`, MAIL_INTAKE_SECRET: '' } });
+    env: { ...process.env, PORT: String(port), ADMIN_PASSWORD: 'setup-pw', OWNER_PASSWORD: 'owner-pw', WAHA_URL: `http://127.0.0.1:${wahaPort}`, MAIL_INTAKE_SECRET: '' } });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/api/test')).ok) return; } catch {} await wait(250); }
   assert.fail('server did not start');
 });
@@ -82,47 +83,45 @@ test('selector: requests with group_id A neither read nor change data of B, and 
   const gb = dbm.insertGuest({ name: 'Guest Of B', phone: '0542000002', meetingDate: '02/11/25', groupId: B, invitedByMemberId: mb });
   const asA = { 'X-Group-Id': String(A) }, asB = { 'X-Group-Id': String(B) };
 
-  const la = await j('/api/members', { headers: adminH(asA) });
-  const lb = await j('/api/members', { headers: adminH(asB) });
+  const la = await j('/api/members', { headers: ownerH(asA) });
+  const lb = await j('/api/members', { headers: ownerH(asB) });
   const mine = list => list.map(m => m.name).filter(n => / Of [AB]$/.test(n));     // group 1 also has its real seeded members
   assert.deepEqual(mine(la.body), ['Member Of A']);
   assert.deepEqual(lb.body.map(m => m.name), ['Member Of B']);
   assert.ok(la.body.length > 1 && !la.body.some(m => m.id === mb));
-  assert.deepEqual((await j('/api/guests', { headers: adminH(asA) })).body.map(g => g.name), ['Guest Of A']);
-  assert.deepEqual((await j('/api/guests', { headers: adminH(asB) })).body.map(g => g.name), ['Guest Of B']);
+  assert.deepEqual((await j('/api/guests', { headers: ownerH(asA) })).body.map(g => g.name), ['Guest Of A']);
+  assert.deepEqual((await j('/api/guests', { headers: ownerH(asB) })).body.map(g => g.name), ['Guest Of B']);
   // the same through the ?group_id= parameter
-  assert.deepEqual((await j(`/api/members?group_id=${B}`, { headers: adminH() })).body.map(m => m.name), ['Member Of B']);
+  assert.deepEqual((await j(`/api/members?group_id=${B}`, { headers: ownerH() })).body.map(m => m.name), ['Member Of B']);
 
   // changes addressed by id of the OTHER group are refused and change nothing
-  const put = await j(`/api/members/${mb}`, { method: 'PUT', headers: adminH(asA), body: JSON.stringify({ name: 'Hacked', phone: '0502000002' }) });
+  const put = await j(`/api/members/${mb}`, { method: 'PUT', headers: ownerH(asA), body: JSON.stringify({ name: 'Hacked', phone: '0502000002' }) });
   assert.equal(put.status, 404);
-  assert.equal((await j(`/api/members/${mb}`, { method: 'DELETE', headers: adminH(asA) })).status, 404);
-  assert.equal((await j(`/api/guests/${gb}`, { method: 'DELETE', headers: adminH(asA) })).status, 404);
-  assert.equal((await j(`/api/guests/${gb}/wa-toggle`, { method: 'PATCH', headers: adminH(asA) })).status, 404);
+  assert.equal((await j(`/api/members/${mb}`, { method: 'DELETE', headers: ownerH(asA) })).status, 404);
+  assert.equal((await j(`/api/guests/${gb}`, { method: 'DELETE', headers: ownerH(asA) })).status, 404);
+  assert.equal((await j(`/api/guests/${gb}/wa-toggle`, { method: 'PATCH', headers: ownerH(asA) })).status, 404);
   assert.equal(dbm.getMemberById(mb).name, 'Member Of B');
   assert.ok(dbm.getGuestById(gb));
   // and the allowed direction works
-  assert.equal((await j(`/api/guests/${ga}`, { method: 'DELETE', headers: adminH(asA) })).status, 200);
+  assert.equal((await j(`/api/guests/${ga}`, { method: 'DELETE', headers: ownerH(asA) })).status, 200);
   assert.equal(dbm.getGuestById(ga), undefined);
 
   // group settings of A change A only
   const nameB = groups.getGroup(B).name;
-  assert.equal((await j('/api/group', { method: 'PUT', headers: adminH(asA), body: JSON.stringify({ address: 'Somewhere 1' }) })).status, 200);
+  assert.equal((await j('/api/group', { method: 'PUT', headers: ownerH(asA), body: JSON.stringify({ address: 'Somewhere 1' }) })).status, 200);
   assert.equal(groups.getGroup(A).address, 'Somewhere 1');
   assert.equal(groups.getGroup(B).address, '');
   assert.equal(groups.getGroup(B).name, nameB);
 
   // group_id is validated in every admin request
-  // an admin request WITHOUT a group is an error, never "group 1": every admin route except the list/creation of groups
-  for (const path of ['/api/members', '/api/guests', '/api/group', '/api/group/readiness', '/api/settings', '/api/waha/status']) {
-    const r = await j(path, { headers: adminH() });
-    assert.equal(r.status, 400, path);
+  // an OWNER request without a group is an error, never "group 1" (the owner's own routes name the group in the path)
+  for (const path of ['/api/members', '/api/guests', '/api/group', '/api/settings', '/api/waha/status']) {
+    assert.equal((await j(path, { headers: ownerH() })).status, 400, path);
   }
-  assert.equal((await j('/api/group/status', { method: 'POST', headers: adminH({ 'Content-Type': 'application/json' }), body: JSON.stringify({ status: 'active' }) })).status, 400);
-  assert.equal((await j('/api/groups', { headers: adminH() })).status, 200);       // the group list itself needs no group
-  assert.equal((await j('/api/members', { headers: adminH({ 'X-Group-Id': 'abc' }) })).status, 400);
-  assert.equal((await j('/api/members', { headers: adminH({ 'X-Group-Id': '9999' }) })).status, 404);
-  assert.equal((await j('/api/members', { headers: adminH({ 'X-Group-Id': '-1' }) })).status, 400);
+  assert.equal((await j('/api/owner/groups', { headers: ownerH() })).status, 200);
+  assert.equal((await j('/api/members', { headers: ownerH({ 'X-Group-Id': 'abc' }) })).status, 400);
+  assert.equal((await j('/api/members', { headers: ownerH({ 'X-Group-Id': '9999' }) })).status, 404);
+  assert.equal((await j('/api/members', { headers: ownerH({ 'X-Group-Id': '-1' }) })).status, 400);
   // a visitor without the admin token cannot pick a group this way
   assert.equal((await j('/api/guests', { headers: asB })).status, 401);
 });
@@ -130,7 +129,7 @@ test('selector: requests with group_id A neither read nor change data of B, and 
 // ─── 2. Creating a group ──────────────────────────────────────────────────────────────────────────
 
 test('create group: status setup, empty data, he by default, WAHA session created; a WAHA error does not stop creation', async () => {
-  const r = await post('/api/groups', { name: 'קבוצה חדשה', slug: 'new-group' }, adminH());
+  const r = await post('/api/owner/groups', { name: 'קבוצה חדשה', slug: 'new-group' }, ownerH());
   assert.equal(r.status, 201);
   assert.equal(r.body.wahaError, '');
   const g = groups.getGroupBySlug('new-group');
@@ -142,19 +141,20 @@ test('create group: status setup, empty data, he by default, WAHA session create
   assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM member_positions WHERE group_id = ?').get(g.id).c, 0);
 
   failCreate = true;
-  const r2 = await post('/api/groups', { name: 'Second', slug: 'second-group', timezone: 'Europe/Kyiv', language: 'ru' }, adminH());
+  const r2 = await post('/api/owner/groups', { name: 'Second', slug: 'second-group', timezone: 'Europe/Kyiv', language: 'ru' }, ownerH());
   failCreate = false;
   assert.equal(r2.status, 201);
   assert.ok(r2.body.wahaError.includes('500'));
   const g2 = groups.getGroupBySlug('second-group');
   assert.ok(g2); assert.equal(g2.status, 'setup'); assert.equal(g2.timezone, 'Europe/Kyiv'); assert.equal(g2.default_language, 'ru');
 
-  assert.equal((await post('/api/groups', { name: 'Dup', slug: 'new-group' }, adminH())).status, 400);        // slug is unique
-  assert.equal((await post('/api/groups', { name: 'Bad', slug: 'Bad Slug!' }, adminH())).status, 400);
-  assert.equal((await post('/api/groups', { name: 'Zone', slug: 'zone-x', timezone: 'Nowhere/City' }, adminH())).status, 400);
-  assert.equal((await post('/api/groups', { name: 'x', slug: 'nope' })).status, 401);                          // admin only
+  assert.equal((await post('/api/owner/groups', { name: 'Dup', slug: 'new-group' }, ownerH())).status, 400);        // slug is unique
+  assert.equal((await post('/api/owner/groups', { name: 'Bad', slug: 'Bad Slug!' }, ownerH())).status, 400);
+  assert.equal((await post('/api/owner/groups', { name: 'Zone', slug: 'zone-x', timezone: 'Nowhere/City' }, ownerH())).status, 400);
+  assert.equal((await post('/api/owner/groups', { name: 'x', slug: 'nope' })).status, 401);                          // owner only
+  assert.equal((await post('/api/owner/groups', { name: 'x', slug: 'nope' }, adminH())).status, 403);                // a group admin cannot
   assert.equal(groups.getGroup(A).status, 'active');                                                          // group 1 untouched
-  const list = (await j('/api/groups', { headers: adminH() })).body;
+  const list = (await j('/api/owner/groups', { headers: ownerH() })).body;
   assert.deepEqual(list.map(x => [x.id, x.status]).slice(0, 2), [[A, 'active'], [B, 'setup']]);
 });
 
@@ -198,18 +198,18 @@ test('checklist: every mandatory item blocks activation on its own; all done -> 
 
 test('checklist over HTTP: refusal lists what is missing; setup -> active -> setup', async () => {
   const ctx = readyGroup('chk-http');
-  const h = adminH({ 'X-Group-Id': String(ctx.g.id) });
+  const h = ownerH(); const G = `/api/owner/groups/${ctx.g.id}`;
   groups.updateGroup(ctx.g.id, { mail_names: '' });
-  const rd = await j('/api/group/readiness', { headers: h });
+  const rd = await j(`${G}/readiness`, { headers: h });
   assert.equal(rd.body.ready, false); assert.deepEqual(rd.body.missing, ['mail_names']);
-  const no = await post('/api/group/status', { status: 'active' }, h);
+  const no = await post(`${G}/status`, { status: 'active' }, h);
   assert.equal(no.status, 409); assert.deepEqual(no.body.missing, ['mail_names']);
   groups.updateGroup(ctx.g.id, { mail_names: 'http group' });
-  assert.equal((await post('/api/group/status', { status: 'active' }, h)).status, 200);
+  assert.equal((await post(`${G}/status`, { status: 'active' }, h)).status, 200);
   assert.equal(groups.getGroup(ctx.g.id).status, 'active');
-  assert.equal((await post('/api/group/status', { status: 'setup' }, h)).status, 200);
+  assert.equal((await post(`${G}/status`, { status: 'setup' }, h)).status, 200);
   assert.equal(groups.getGroup(ctx.g.id).status, 'setup');
-  assert.equal((await post('/api/group/status', { status: 'bogus' }, h)).status, 400);
+  assert.equal((await post(`${G}/status`, { status: 'bogus' }, h)).status, 400);
 });
 
 // ─── 4. A group in setup runs nothing ─────────────────────────────────────────────────────────────
@@ -240,8 +240,8 @@ test('setup group: messages (registration reply, manual broadcasts) are not sent
   assert.equal(ra.status, 200);
   const gb = dbm.getGuestById(rb.body.id);
   assert.equal(gb.group_id, B);
-  await post('/api/send-contacts', { date: gb.meetingDate, contactsText: 'x' }, adminH({ 'X-Group-Id': String(B) }));
-  await post('/api/whatsapp/send-confirmations', { meeting_date: gb.meetingDate }, adminH({ 'X-Group-Id': String(B) }));
+  await post('/api/send-contacts', { date: gb.meetingDate, contactsText: 'x' }, ownerH({ 'X-Group-Id': String(B) }));
+  await post('/api/whatsapp/send-confirmations', { meeting_date: gb.meetingDate }, ownerH({ 'X-Group-Id': String(B) }));
   for (let i = 0; i < 30 && !sentTo('972545000002').length; i++) await wait(150);
   await wait(500);
   assert.ok(sentTo('972545000002').length >= 1, 'active group 1 sends');
@@ -402,7 +402,7 @@ test('import over HTTP: multipart file, preview then commit, only the selected g
   const file = csv([['name', 'phone'], ['Http Member', '0507770001']]);
   const send = (commit, gid) => {
     const fd = new FormData(); fd.append('file', new Blob([file], { type: 'text/csv' }), 'm.csv'); if (commit) fd.append('commit', '1');
-    return j('/api/import/members', { method: 'POST', body: fd, headers: adminH({ 'X-Group-Id': String(gid) }) });
+    return j(`/api/owner/groups/${gid}/import/members`, { method: 'POST', body: fd, headers: ownerH() });
   };
   const pv = await send(false, OTHER);
   assert.equal(pv.status, 200); assert.equal(pv.body.counts.ok, 1);
@@ -411,7 +411,7 @@ test('import over HTTP: multipart file, preview then commit, only the selected g
   assert.equal(dbm.getAllMembers(OTHER).filter(m => m.name === 'Http Member').length, 1);
   assert.equal(dbm.getAllMembers(IMP).filter(m => m.name === 'Http Member').length, 0);
   assert.equal((await send(true, OTHER)).body.created, 0);
-  const noAuth = await j('/api/import/members', { method: 'POST', body: new FormData() });
+  const noAuth = await j(`/api/owner/groups/${OTHER}/import/members`, { method: 'POST', body: new FormData() });
   assert.equal(noAuth.status, 401);
 });
 

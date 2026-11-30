@@ -259,7 +259,10 @@ app.use(express.urlencoded({ extended: true }));
 // ─── Admin auth ───────────────────────────────────────────────────────────────
 
 const crypto = require('crypto');
-const auth = authGuard.createAuth(process.env.ADMIN_PASSWORD);
+const OWNER_PASSWORD = process.env.OWNER_PASSWORD || '';
+const auth = authGuard.createAuth(process.env.ADMIN_PASSWORD, { ownerPassword: OWNER_PASSWORD, adminGroupId: db.DEFAULT_GROUP });
+if (OWNER_PASSWORD && !auth.ownerEnabled) console.error('[Owner] OWNER_PASSWORD equals ADMIN_PASSWORD: the owner panel stays OFF (use a different password)');
+else if (!OWNER_PASSWORD) console.log('[Owner] OWNER_PASSWORD is not set: the owner panel (/owner, /api/owner/*) is off');
 const adminAuth = auth.adminAuth;
 const loginLimiter = authGuard.createLoginLimiter({ max: 10, windowMs: 15 * 60 * 1000 });
 
@@ -278,24 +281,62 @@ app.post('/api/admin/login', (req, res) => {
   res.json({ token: auth.token });
 });
 
+// ─── Owner panel (task 17g): its own password, token and login limiter. Off (404) without a usable OWNER_PASSWORD ──
+const ownerLimiter = authGuard.createLoginLimiter({ max: 10, windowMs: 15 * 60 * 1000 });
+app.use('/api/owner', (req, res, next) => auth.ownerEnabled ? next() : res.status(404).json({ error: 'not found' }));
+app.post('/api/owner/login', (req, res) => {
+  const ip = authGuard.clientIp(req);
+  if (ownerLimiter.isBlocked(ip)) {
+    res.set('Retry-After', String(ownerLimiter.retryAfterSec(ip)));
+    return res.status(429).json({ error: 'Слишком много попыток входа. Попробуйте позже.' });
+  }
+  if (!auth.checkOwnerPassword((req.body || {}).password)) {
+    ownerLimiter.recordFailure(ip);
+    console.warn(`[Auth] failed OWNER login from ${ip}`);
+    return res.status(401).json({ error: 'Неверный пароль' });
+  }
+  res.json({ token: auth.ownerToken });
+});
+const OWNER_PAGE = (req, res) => {
+  if (!auth.ownerEnabled) return res.status(404).type('text/plain').send('Not found');
+  const f = path.join(__dirname, 'public', 'dist', 'owner.html');
+  if (!fs.existsSync(f)) return res.status(404).type('text/plain').send('Not found');
+  res.set('X-Robots-Tag', 'noindex, nofollow').sendFile(f);
+};
+app.get('/owner', OWNER_PAGE);
+app.get('/dist/owner.html', (req, res) => res.status(404).type('text/plain').send('Not found'));   // only through /owner
+
 // Default-deny: every /api route needs the admin token unless it is in
 // services/authGuard.js PUBLIC_ROUTES. Registered before all other /api routes.
 app.use('/api', auth.guard);
 
+// Owner router: the group comes from the route (:id), not from the group middleware below.
+const { createOwnerRouter } = require('./services/ownerApi');
+app.use('/api/owner', createOwnerRouter({ db, groups, get waha() { return waha; } }));
+
 // Which group a request works on.
-//  - admin: header X-Group-Id (the admin UI sends it with every request) or ?group_id=<n>; it must be a number of an
-//    existing group, otherwise 400/404. Whoever is not admin cannot choose a group this way.
-//  - public: ?group=<slug>.
-// An unknown group is an error (404), never silently replaced by group 1. An ADMIN request without a group is an error
-// too (400): there is no "default group" for the admin, a forgotten header must not move data between groups. The only
-// admin routes that need no group are the list/creation of groups themselves. A PUBLIC request without a group is a
-// legacy guest link from before groups existed (it resolves through its guest token/ref, else group 1); every link the
-// system sends out carries ?group=<slug>.
-// An admin request that names a group may only touch rows of THAT group: ids of members/guests/... of another group are 404.
+//  - public: ?group=<slug>. An unknown group is an error (404), never silently replaced by group 1. A request with no
+//    group is a legacy guest link from before groups existed (it resolves through its guest token/ref, else group 1);
+//    every link the system sends out carries ?group=<slug>.
+//  - admin token: the group is the group OF THE TOKEN (decided here, on the server). A browser header or parameter naming
+//    another group is a 403; naming its own is harmless.
+//  - owner token: works on any group but must name it (X-Group-Id or ?group_id= or ?group=<slug>): 400 otherwise.
+//    The mail review queue is the exception: the owner sees all letters there.
+// A staff request may only touch rows of ITS group: ids of members/guests/... of another group are 404.
 app.use('/api', (req, res, next) => {
   const q = req.query;
-  const isAdmin = auth.isAdminRequest(req);
-  const rawId = isAdmin ? (q.group_id ?? req.get('x-group-id')) : undefined;   // an explicit ?group_id= wins over the header
+  const role = auth.roleOf(req);
+  const rawId = role ? (q.group_id ?? req.get('x-group-id')) : undefined;   // an explicit ?group_id= wins over the header
+  const slug = q.group;
+  if (role === 'admin') {
+    if (rawId !== undefined && String(rawId) !== String(auth.adminGroupId)) return res.status(403).json({ error: 'forbidden: not your group' });
+    const own = groups.getGroup(auth.adminGroupId);
+    if (!own) return res.status(404).json({ error: 'group not found' });
+    if (slug !== undefined && String(slug) !== own.slug) return res.status(403).json({ error: 'forbidden: not your group' });
+    req.groupId = own.id;
+    req.groupExplicit = true;
+    return next();
+  }
   if (rawId !== undefined) {
     if (!/^\d+$/.test(String(rawId))) return res.status(400).json({ error: 'group_id must be a number' });
     const g = groups.getGroup(Number(rawId));
@@ -304,16 +345,17 @@ app.use('/api', (req, res, next) => {
     req.groupExplicit = true;
     return next();
   }
-  if (q.group !== undefined) {
-    const g = groups.getGroupBySlug(q.group);
+  if (slug !== undefined) {
+    const g = groups.getGroupBySlug(slug);
     if (!g) return res.status(404).json({ error: 'group not found' });
     req.groupId = g.id;
+    req.groupExplicit = role === 'owner';
     return next();
   }
-  if (isAdmin && !(req.path === '/groups' && (req.method === 'GET' || req.method === 'POST'))) {
+  if (role === 'owner' && !/^\/mail-review(\/|$)/.test(req.path)) {
     return res.status(400).json({ error: 'group_id is required (header X-Group-Id or ?group_id=)' });
   }
-  req.groupId = GROUP1;       // public legacy link without a group, or the group-less /api/groups
+  req.groupId = GROUP1;       // public legacy link without a group, or the owner on the mail queue
   next();
 });
 
@@ -600,19 +642,32 @@ app.get('/api/guest-prefill', (req, res) => {
     invitedByMemberId: g.invited_by_member_id, meetingDate: g.meetingDate });
 });
 
-// ─── "Needs review" queue: letters that did not fit a group + inviter (admin; owner-only once roles exist) ─
+// ─── "Needs review" queue: letters that did not fit a group + inviter ────────────────────────────────────────
+// A group admin sees and resolves only the letters of ITS group. Letters whose group is undetermined
+// (group_not_found / group_ambiguous) belong to nobody: only the owner sees them, together with all the others.
+const reviewScope = req => (auth.roleOf(req) === 'owner' ? null : req.groupId);
+const reviewRowFor = (req, id) => {
+  const row = db.getMailIntakeById(id);
+  if (!row || row.status !== 'needs_review') return null;
+  const scope = reviewScope(req);
+  if (scope && (row.group_id !== scope || db.REVIEW_UNDETERMINED.includes(row.reason))) return null;
+  return row;
+};
+
 app.get('/api/mail-review', (req, res) => {
+  const scope = reviewScope(req);
   res.json({
-    items: db.listMailReview(),
-    groups: groups.listGroups().filter(g => g.status === 'active').map(g => ({ id: g.id, name: g.name })),
+    items: db.listMailReview(scope),
+    groups: groups.listGroups().filter(g => g.status === 'active' && (!scope || g.id === scope)).map(g => ({ id: g.id, name: g.name })),
   });
 });
 
 app.post('/api/mail-review/:id/resolve', async (req, res) => {
-  const row = db.getMailIntakeById(req.params.id);
-  if (!row || row.status !== 'needs_review') return res.status(404).json({ error: 'letter not found in the queue' });
+  const row = reviewRowFor(req, req.params.id);
+  if (!row) return res.status(404).json({ error: 'letter not found in the queue' });
   const group = groups.getGroup(Number(req.body && req.body.group_id));
   if (!group) return res.status(400).json({ error: 'group is required' });
+  if (reviewScope(req) && group.id !== reviewScope(req)) return res.status(403).json({ error: 'forbidden: not your group' });
   if (group.status !== 'active') return res.status(400).json({ error: 'group is not active' });
   const member = db.getMemberById(Number(req.body && req.body.member_id));
   if (!member || member.group_id !== group.id || !member.active) return res.status(400).json({ error: 'the inviter must be an active member of that group' });
@@ -630,8 +685,8 @@ app.post('/api/mail-review/:id/resolve', async (req, res) => {
 });
 
 app.post('/api/mail-review/:id/dismiss', (req, res) => {
-  const row = db.getMailIntakeById(req.params.id);
-  if (!row || row.status !== 'needs_review') return res.status(404).json({ error: 'letter not found in the queue' });
+  const row = reviewRowFor(req, req.params.id);
+  if (!row) return res.status(404).json({ error: 'letter not found in the queue' });
   db.resolveMailIntake(row.id, { status: 'dismissed' });
   res.json({ success: true });
 });
@@ -927,68 +982,7 @@ app.put('/api/group', (req, res) => {
   res.json({ success: true, group: r.group, next_meeting: meetingDateFor(req.groupId) });
 });
 
-// ─── Connecting a group (task 17f): list, create, readiness checklist, activation, import ───────────────────
-
-const groupSetup = require('./services/groupSetup');
-const importer = require('./services/importer');
-const importUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
-
-app.get('/api/groups', (req, res) => {
-  res.json(groups.listGroups().map(g => ({ id: g.id, slug: g.slug, name: g.name, status: g.status, default_language: g.default_language })));
-});
-
-app.post('/api/groups', async (req, res) => {
-  const { name, slug, timezone, language } = req.body || {};
-  const r = await groupSetup.createGroupWithSession(groups, waha, { name, slug, timezone, language });
-  if (r.error) return res.status(400).json({ error: r.error });
-  res.status(201).json({ group: { id: r.group.id, slug: r.group.slug, name: r.group.name, status: r.group.status, default_language: r.group.default_language }, wahaError: r.wahaError });
-});
-
-// WAHA session of the selected group (e.g. after WAHA was down when the group was created)
-app.post('/api/group/waha-session', async (req, res) => {
-  const g = groups.getGroup(req.groupId);
-  try {
-    const r = await waha.createSession(g.waha_session);
-    res.json({ session: g.waha_session, ...r });
-  } catch (err) {
-    res.status(502).json({ error: `WAHA: ${err.message}` });
-  }
-});
-
-app.get('/api/group/readiness', async (req, res) => {
-  const g = groups.getGroup(req.groupId);
-  const { status } = await waha.getSession(g.waha_session);
-  res.json(groupSetup.readiness(db, groups, req.groupId, status));
-});
-
-// body { status: 'active' | 'setup' }. Activation is refused with the list of what is missing.
-app.post('/api/group/status', async (req, res) => {
-  const status = req.body && req.body.status;
-  if (status === 'active') {
-    const r = await groupSetup.activateGroup(db, groups, waha, req.groupId);
-    if (r.error) return res.status(409).json({ error: r.error, missing: r.missing || [] });
-    return res.json({ success: true, status: r.group.status });
-  }
-  if (status === 'setup') {
-    const r = groupSetup.deactivateGroup(groups, req.groupId);
-    if (r.error) return res.status(400).json({ error: r.error });
-    return res.json({ success: true, status: r.group.status });
-  }
-  res.status(400).json({ error: 'status: active or setup' });
-});
-
-// multipart: file + commit=1. Without commit it only previews. Works inside the selected group only.
-app.post('/api/import/:kind', importUpload.single('file'), (req, res) => {
-  const kind = req.params.kind;
-  if (kind !== 'members' && kind !== 'guests') return res.status(404).json({ error: 'unknown import' });
-  if (!req.file) return res.status(400).json({ error: 'file is required' });
-  const commit = String((req.body || {}).commit || '') === '1';
-  const filename = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
-  const out = importer.runImport(db, groups, req.groupId, kind, req.file.buffer, filename, { commit });
-  if (out.fileError) return res.status(400).json({ error: out.fileError });
-  if (commit) console.log(`[Import] group ${req.groupId}: ${kind} created ${out.created}, duplicates ${out.counts.duplicate}, errors ${out.counts.error}`);
-  res.json(out);
-});
+// Creating / connecting / importing / activating a group is the OWNER's job: services/ownerApi.js (/api/owner/*).
 
 app.get('/api/positions', (req, res) => {
   res.json({ positions: groups.listPositions(req.groupId), assignments: groups.memberPositionsMap(req.groupId) });

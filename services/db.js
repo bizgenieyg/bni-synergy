@@ -230,9 +230,14 @@ function finishMailIntake(messageId, { status, guestId = null, rawPath = '', par
 }
 
 // "Needs review" queue: letters that could not be tied to a group + inviter. Nothing is guessed.
-function listMailReview() {
-  return db.prepare("SELECT id, received_at, status, reason, parsed_json FROM mail_intake WHERE status = 'needs_review' ORDER BY id DESC").all()
-    .map(r => ({ id: r.id, received_at: r.received_at, reason: r.reason, ...JSON.parse(r.parsed_json || '{}') }));
+// Letters whose group could not be determined belong to nobody: only the owner sees them.
+const REVIEW_UNDETERMINED = ['group_not_found', 'group_ambiguous'];
+// groupId: the letters of that group only (a group admin); omitted: all of them (the owner)
+function listMailReview(groupId) {
+  const rows = groupId
+    ? db.prepare(`SELECT id, received_at, status, reason, group_id, parsed_json FROM mail_intake WHERE status = 'needs_review' AND group_id = ? AND reason NOT IN (${REVIEW_UNDETERMINED.map(() => '?').join(',')}) ORDER BY id DESC`).all(groupId, ...REVIEW_UNDETERMINED)
+    : db.prepare("SELECT id, received_at, status, reason, group_id, parsed_json FROM mail_intake WHERE status = 'needs_review' ORDER BY id DESC").all();
+  return rows.map(r => ({ id: r.id, received_at: r.received_at, reason: r.reason, group_id: r.group_id, ...JSON.parse(r.parsed_json || '{}') }));
 }
 function getMailIntakeById(id) {
   const r = db.prepare('SELECT * FROM mail_intake WHERE id = ?').get(Number(id));
@@ -1046,7 +1051,7 @@ module.exports = {
   setGuestProfileStatus,
   claimMailIntake,
   finishMailIntake,
-  listMailReview,
+  listMailReview, REVIEW_UNDETERMINED,
   getMailIntakeById,
   resolveMailIntake,
   findSentIntake,

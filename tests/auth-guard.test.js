@@ -188,7 +188,7 @@ test('server.js: no fallback password, guard registered before other /api routes
   assert.equal(serverSrc.includes('bni2024'), false);
   const guardAt = serverSrc.indexOf("app.use('/api', auth.guard)");
   assert.ok(guardAt > 0);
-  const firstRoute = serverSrc.search(/app\.(get|post|put|patch|delete)\(\s*'\/api\/(?!admin\/login)/);
+  const firstRoute = serverSrc.search(/app\.(get|post|put|patch|delete)\(\s*'\/api\/(?!admin\/login|owner\/login)/);
   assert.ok(guardAt < firstRoute, 'guard must come before the first /api route');
   assert.match(serverSrc, /if \(!process\.env\.ADMIN_PASSWORD\) \{[\s\S]*process\.exit\(1\)/);
 });

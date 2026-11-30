@@ -137,28 +137,28 @@ type Period = 'week' | 'month' | 'quarter' | 'year' | 'all'
 
 // ─── API helpers ────────────────────────────────────────────────────────────
 
-// The group the admin works with. It is kept in this browser and sent as X-Group-Id with EVERY admin request,
-// so every screen shows and changes only that group (the server checks the id in every request).
-let selectedGroupId = (() => { try { return localStorage.getItem('admin_group_id') || '' } catch { return '' } })()
-function rememberGroup(id: number) {
-  selectedGroupId = String(id)
-  try { localStorage.setItem('admin_group_id', selectedGroupId) } catch { /* no storage: the choice lasts until reload */ }
-}
+// Two entries share this bundle: /admin (a group admin) and /owner (the platform owner, task 17g).
+// The group admin's group is decided by the SERVER from the token: the browser never names a group there.
+// The owner names the group of every request with X-Group-Id; that is the group opened in the panel
+// (empty while the owner looks at the list of groups).
+const OWNER_PAGE = typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/owner'
+const TOKEN_KEY = OWNER_PAGE ? 'owner_token' : 'admin_token'
+let selectedGroupId = ''
 
 async function api(path: string, opts?: RequestInit) {
-  const token = localStorage.getItem('admin_token')
+  const token = localStorage.getItem(TOKEN_KEY)
   const res = await fetch(path, {
     ...opts,
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      // an explicit ?group_id= in the path (reading another group on purpose) wins over the selected group
-      ...(selectedGroupId && !/[?&]group_id=/.test(path) ? { 'X-Group-Id': selectedGroupId } : {}),
+      // an explicit ?group_id= in the path (reading another group on purpose) wins over the opened group
+      ...(OWNER_PAGE && selectedGroupId && !/[?&]group_id=/.test(path) ? { 'X-Group-Id': selectedGroupId } : {}),
       ...(opts?.headers || {}),
     },
   })
   if (res.status === 401) {
-    localStorage.removeItem('admin_token')
+    localStorage.removeItem(TOKEN_KEY)
     window.location.reload()
   }
   return res
@@ -238,13 +238,13 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
     e.preventDefault()
     setLoading(true); setError('')
     try {
-      const res = await fetch('/api/admin/login', {
+      const res = await fetch(OWNER_PAGE ? '/api/owner/login' : '/api/admin/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password }),
       })
       const data = await res.json()
-      if (res.ok && data.token) { localStorage.setItem('admin_token', data.token); onLogin() }
+      if (res.ok && data.token) { localStorage.setItem(TOKEN_KEY, data.token); onLogin() }
       else setError(data.error || t('login.wrongPassword'))
     } catch { setError(t('login.connectionError')) }
     setLoading(false)
@@ -255,7 +255,7 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
       <div className="bg-white rounded-2xl shadow-xl p-10 w-full max-w-sm">
         <div className="text-center mb-8">
           <span className="font-black text-3xl tracking-wider" style={{ color: RED }}>BNI</span>
-          <p className="text-xs font-semibold text-gray-400 tracking-widest uppercase mt-1">ADMIN</p>
+          <p className="text-xs font-semibold text-gray-400 tracking-widest uppercase mt-1">{OWNER_PAGE ? 'OWNER' : 'ADMIN'}</p>
         </div>
         <form onSubmit={submit} className="space-y-4">
           <input type="password" value={password} onChange={e => setPassword(e.target.value)}
@@ -277,10 +277,10 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
 
 // ─── Language Switcher ───────────────────────────────────────────────────────
 
-// Groups of the owner and the selected one (the name always comes from the group's own settings).
+// The group the screens work on (the name always comes from the group's own settings). `owner`: opened from the owner panel.
 interface GroupRow { id: number; slug: string; name: string; status: 'setup' | 'active'; default_language: string }
-const GroupCtx = createContext<{ groups: GroupRow[]; current: GroupRow | null; select: (id: number) => void; reload: () => Promise<void>; create: () => void }>(
-  { groups: [], current: null, select: () => {}, reload: async () => {}, create: () => {} })
+const GroupCtx = createContext<{ current: GroupRow | null; reload: () => Promise<void>; owner: boolean; back: () => void }>(
+  { current: null, reload: async () => {}, owner: false, back: () => {} })
 const useGroups = () => useContext(GroupCtx)
 function useGroupName(): string { return useGroups().current?.name || '' }
 
@@ -321,6 +321,7 @@ function Sidebar({ section, collapsed, onNav, onCollapse, onLogout, wahaOk, onWa
   const { t, i18n } = useTranslation()
   const isRtl = i18n.language === 'he'
   const groupName = useGroupName()
+  const owner = useGroups().owner
 
   const NAV: { id: Section; label: string; icon: React.ReactNode }[] = [
     { id: 'dashboard',     label: 'Dashboard',              icon: <LayoutDashboard size={18} /> },
@@ -351,7 +352,6 @@ function Sidebar({ section, collapsed, onNav, onCollapse, onLogout, wahaOk, onWa
           }
         </button>
       </div>
-      <GroupSwitcher collapsed={collapsed} />
       <nav className="flex-1 py-3 overflow-y-auto overflow-x-hidden">
         {NAV.map(item => (
           <button key={item.id} onClick={() => onNav(item.id)} title={collapsed ? item.label : undefined}
@@ -381,10 +381,10 @@ function Sidebar({ section, collapsed, onNav, onCollapse, onLogout, wahaOk, onWa
         <div className={cn('flex items-center py-2 min-w-0', collapsed ? 'justify-center px-0' : 'justify-center px-1')}>
           <LangSwitcher collapsed={collapsed} />
         </div>
-        <button onClick={onLogout} title={collapsed ? t('nav.logout') : undefined}
+        <button onClick={onLogout} title={collapsed ? t(owner ? 'ui.backToGroups' : 'nav.logout') : undefined}
           className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-white/50 hover:text-white hover:bg-white/10 text-sm">
           <LogOut size={16} className="flex-shrink-0" />
-          {!collapsed && <span>{t('nav.logout')}</span>}
+          {!collapsed && <span>{t(owner ? 'ui.backToGroups' : 'nav.logout')}</span>}
         </button>
       </div>
     </div>
@@ -590,10 +590,10 @@ function MemberModal({ member, positions, assigned, onClose, onSaved }:
       if (photoFile && savedMember.id) {
         const fd = new FormData()
         fd.append('photo', photoFile)
-        const token = localStorage.getItem('admin_token') || ''
+        const token = localStorage.getItem(TOKEN_KEY) || ''
         const pr = await fetch(`/api/members/${savedMember.id}/photo`, {
           method: 'POST', body: fd,
-          headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(selectedGroupId ? { 'X-Group-Id': selectedGroupId } : {}) },
+          headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(OWNER_PAGE && selectedGroupId ? { 'X-Group-Id': selectedGroupId } : {}) },
         })
         const pd = await pr.json()
         if (pd.url) savedMember.photo = pd.url.replace('/uploads/', '')
@@ -2729,7 +2729,7 @@ function GroupSettingsSection() {
   return (
     <div className="space-y-5 max-w-2xl">
       <h1 className="text-2xl font-bold text-gray-900">{t('ui.groupSettings')}</h1>
-      <ReadinessPanel />
+      {OWNER_PAGE && <ReadinessPanel />}
 
       <div className="bg-white rounded-2xl p-5 shadow-sm space-y-4">
         <div>
@@ -2823,8 +2823,8 @@ function GroupSettingsSection() {
         {msg && <span className={cn('text-sm', msg.ok ? 'text-green-600' : 'text-red-600')}>{msg.text}</span>}
       </div>
 
-      <ImportPanel kind="members" />
-      <ImportPanel kind="guests" />
+      {OWNER_PAGE && <ImportPanel kind="members" />}
+      {OWNER_PAGE && <ImportPanel kind="guests" />}
     </div>
   )
 }
@@ -2833,34 +2833,17 @@ function GroupSettingsSection() {
 
 const TIMEZONES = ['Asia/Jerusalem', 'Europe/Kyiv', 'Europe/Moscow', 'Europe/London', 'America/New_York', 'UTC']
 
-// Group names are always visible: a bar on top of every screen; a group in setup gets a loud marker.
+// The group's name is always visible. In the owner panel the bar says so loudly and has the way back to the groups.
 function GroupBar() {
   const { t } = useTranslation()
-  const { current } = useGroups()
+  const { current, owner, back } = useGroups()
   if (!current) return null
-  const setup = current.status === 'setup'
+  const setup = owner && current.status === 'setup'
   return (
-    <div className={cn('flex items-center gap-2 px-4 py-2 text-sm font-semibold', setup ? 'bg-amber-400 text-amber-950' : 'bg-gray-800 text-white')}>
-      <span className="truncate">{t('ui.groupLabel')}: {current.name}</span>
-      {setup && <span className="px-2 py-0.5 rounded-full bg-amber-950 text-amber-100 text-xs flex-shrink-0">{t('ui.statusSetup')} — {t('ui.setupNotRunning')}</span>}
-    </div>
-  )
-}
-
-function GroupSwitcher({ collapsed }: { collapsed: boolean }) {
-  const { t } = useTranslation()
-  const { groups, current, select, create } = useGroups()
-  if (collapsed || !current) return null
-  return (
-    <div className="px-3 py-3 border-b border-white/10 space-y-2">
-      <label className="text-[10px] font-semibold text-white/40 tracking-widest uppercase">{t('ui.groupLabel')}</label>
-      <select value={current.id} onChange={e => select(Number(e.target.value))}
-        className="w-full bg-white/10 text-white text-sm rounded-lg px-2 py-1.5 border border-white/10 focus:outline-none">
-        {groups.map(g => <option key={g.id} value={g.id} className="text-gray-900">{g.name}{g.status === 'setup' ? ` (${t('ui.statusSetup')})` : ''}</option>)}
-      </select>
-      <button onClick={create} className="w-full flex items-center justify-center gap-1.5 text-xs text-white/70 hover:text-white py-1 rounded-lg hover:bg-white/10">
-        <Plus size={14} /> {t('ui.createGroup')}
-      </button>
+    <div className={cn('flex items-center gap-2 px-4 py-2 text-sm font-semibold', owner ? 'bg-indigo-700 text-white' : 'bg-gray-800 text-white')}>
+      <span className="truncate">{owner ? `${t('ui.ownerMode')}: ` : `${t('ui.groupLabel')}: `}{current.name}</span>
+      {setup && <span className="px-2 py-0.5 rounded-full bg-amber-300 text-amber-950 text-xs flex-shrink-0">{t('ui.statusSetup')} — {t('ui.setupNotRunning')}</span>}
+      {owner && <button onClick={back} className="ml-auto flex-shrink-0 px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs">{t('ui.backToGroups')}</button>}
     </div>
   )
 }
@@ -2874,7 +2857,7 @@ function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreat
   const submit = async () => {
     setBusy(true); setErr('')
     try {
-      const r = await api('/api/groups', { method: 'POST', body: JSON.stringify(f) })
+      const r = await api('/api/owner/groups', { method: 'POST', body: JSON.stringify(f) })
       const d = await r.json()
       if (!r.ok) setErr(d.error || 'Error')
       else onCreated(d.group.id, d.wahaError || '')
@@ -2919,14 +2902,15 @@ function ReadinessPanel() {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [connect, setConnect] = useState(false)
-  const load = useCallback(() => api('/api/group/readiness').then(x => x.json()).then(setR).catch(() => {}), [])
+  const gid = current?.id
+  const load = useCallback(() => gid ? api(`/api/owner/groups/${gid}/readiness`).then(x => x.json()).then(setR).catch(() => {}) : Promise.resolve(), [gid])
   useEffect(() => { load(); const id = setInterval(load, 15_000); return () => clearInterval(id) }, [load])
   if (!current || !r) return null
 
   const setStatus = async (status: 'active' | 'setup') => {
     setBusy(true); setMsg('')
     try {
-      const res = await api('/api/group/status', { method: 'POST', body: JSON.stringify({ status }) })
+      const res = await api(`/api/owner/groups/${gid}/status`, { method: 'POST', body: JSON.stringify({ status }) })
       const d = await res.json()
       if (!res.ok) setMsg(`${t('ui.activateRefused')}: ${(d.missing || []).map((k: string) => t(`ui.rd_${k}`)).join(', ') || d.error}`)
       await reload(); await load()
@@ -2934,7 +2918,7 @@ function ReadinessPanel() {
   }
   const createSession = async () => {
     setMsg('')
-    const res = await api('/api/group/waha-session', { method: 'POST', body: '{}' })
+    const res = await api(`/api/owner/groups/${gid}/waha-session`, { method: 'POST', body: '{}' })
     if (!res.ok) setMsg((await res.json()).error || 'Error')
     await load()
   }
@@ -2995,6 +2979,7 @@ interface ImportResult {
 
 function ImportPanel({ kind }: { kind: 'members' | 'guests' }) {
   const { t } = useTranslation()
+  const { current } = useGroups()
   const [file, setFile] = useState<File | null>(null)
   const [res, setRes] = useState<ImportResult | null>(null)
   const [busy, setBusy] = useState(false)
@@ -3005,8 +2990,8 @@ function ImportPanel({ kind }: { kind: 'members' | 'guests' }) {
     setBusy(true); setErr('')
     try {
       const fd = new FormData(); fd.append('file', f); if (commit) fd.append('commit', '1')
-      const token = localStorage.getItem('admin_token')
-      const r = await fetch(`/api/import/${kind}`, { method: 'POST', body: fd, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(selectedGroupId ? { 'X-Group-Id': selectedGroupId } : {}) } })
+      const token = localStorage.getItem(TOKEN_KEY)
+      const r = await fetch(`/api/owner/groups/${current?.id}/import/${kind}`, { method: 'POST', body: fd, headers: token ? { Authorization: `Bearer ${token}` } : {} })
       const d = await r.json()
       if (!r.ok) { setErr(d.error || 'Error'); setRes(null) } else setRes(d)
     } catch { setErr('Error') } finally { setBusy(false) }
@@ -3381,44 +3366,28 @@ function WahaConnectModal({ session, onClose, onConnected }: {
 
 // ─── Main App ────────────────────────────────────────────────────────────────
 
-export default function App() {
+type OwnerOpen = { group: { id: number; name: string }; section: Section; back: () => void }
+
+// The group screens. /admin: the group of the token. /owner: the group opened from the panel (owner != null).
+function AdminApp({ owner }: { owner?: OwnerOpen }) {
   const { t, i18n } = useTranslation()
   const isRtl = i18n.language === 'he'
-  const [authed, setAuthed] = useState(() => !!localStorage.getItem('admin_token'))
-  // Groups of the owner; the selected one is sent with every request. Screens are re-created on a switch.
-  const [groupList, setGroupList] = useState<GroupRow[] | null>(null)
-  const [groupId, setGroupId] = useState<number | null>(null)
-  const [groupKey, setGroupKey] = useState(0)
-  const [createOpen, setCreateOpen] = useState(false)
-  const [createNote, setCreateNote] = useState('')
+  const [authed, setAuthed] = useState(() => !!localStorage.getItem(TOKEN_KEY))
+  // The group of this screen: for /admin the group of the token, for /owner the one opened in the panel.
+  const [current, setCurrent] = useState<GroupRow | null>(null)
   const reloadGroups = useCallback(async () => {
-    const r = await api('/api/groups')
+    const r = await api('/api/group')
     if (!r.ok) return
-    const list: GroupRow[] = await r.json()
-    setGroupList(list)
-    // the module variable is the source of truth for the selection (no side effects inside state updaters)
-    const pick = list.find(g => g.id === Number(selectedGroupId)) || list[0]
-    if (pick) { rememberGroup(pick.id); setGroupId(pick.id) }
+    const g = await r.json()
+    setCurrent({ id: g.id, slug: g.slug, name: g.name, status: g.status, default_language: g.default_language })
   }, [])
   useEffect(() => { if (authed) reloadGroups() }, [authed, reloadGroups])
-  const selectGroup = useCallback((id: number) => { rememberGroup(id); setGroupId(id); setGroupKey(k => k + 1); setNextMeeting(''); setAllMembers([]) }, [])
+  const groupId = current ? current.id : null
   const groupCtx = useMemo(() => ({
-    groups: groupList || [], current: (groupList || []).find(g => g.id === groupId) || null,
-    select: selectGroup, reload: reloadGroups, create: () => setCreateOpen(true),
-  }), [groupList, groupId, selectGroup, reloadGroups])
+    current, reload: reloadGroups, owner: !!owner, back: owner ? owner.back : () => {},
+  }), [current, reloadGroups, owner])
 
-  // The interface language is the user's own choice, stored in THIS browser only. The group's default
-  // language is used only when the browser has no choice yet (a new visitor); it is never written back.
-  useEffect(() => {
-    if (!authed || groupId === null) return
-    let saved: string | null = null
-    try { saved = localStorage.getItem('lang') } catch { /* no storage */ }
-    if (saved) return
-    api('/api/group').then(r => r.json()).then(g => {
-      if (g && ['ru', 'en', 'he'].includes(g.default_language) && g.default_language !== i18n.language) i18n.changeLanguage(g.default_language)
-    }).catch(() => {})
-  }, [authed, groupId])
-  const [section, setSection] = useState<Section>('dashboard')
+  const [section, setSection] = useState<Section>(owner ? owner.section : 'dashboard')
   const [collapsed, setCollapsed] = useState(false)
   const [inviteForDashboard, setInviteForDashboard] = useState(false)
   const [nextMeeting, setNextMeeting] = useState('')
@@ -3457,10 +3426,10 @@ export default function App() {
   // Reset banner dismiss when WhatsApp reconnects
   useEffect(() => { if (wahaOk === true) setWahaBannerDismissed(false) }, [wahaOk])
 
-  const logout = () => { localStorage.removeItem('admin_token'); setAuthed(false) }
+  const logout = () => { if (owner) { owner.back(); return } localStorage.removeItem(TOKEN_KEY); setAuthed(false) }
 
   if (!authed) return <LoginScreen onLogin={() => setAuthed(true)} />
-  if (groupList === null || groupId === null) return <div className="min-h-screen flex items-center justify-center"><Loader2 className="animate-spin text-gray-400" /></div>
+  if (current === null) return <div className="min-h-screen flex items-center justify-center"><Loader2 className="animate-spin text-gray-400" /></div>
 
   const sidebarW = isMobile ? 0 : collapsed ? 64 : 240
   const showBanner = wahaOk === false && !wahaBannerDismissed
@@ -3504,12 +3473,6 @@ export default function App() {
       <main className="transition-all duration-300 min-h-screen"
         style={isRtl ? { paddingRight: sidebarW } : { paddingLeft: sidebarW }}>
         <GroupBar />
-        {createNote && (
-          <div className="bg-amber-100 text-amber-900 text-sm px-4 py-2 flex items-center gap-2">
-            <span className="flex-1">{createNote}</span>
-            <button onClick={() => setCreateNote('')}><X size={14} /></button>
-          </div>
-        )}
         {/* WhatsApp disconnection banner */}
         <AnimatePresence>
           {showBanner && (
@@ -3532,7 +3495,7 @@ export default function App() {
         </AnimatePresence>
         <div className="p-3 sm:p-6 max-w-7xl mx-auto">
           <AnimatePresence mode="wait">
-            <motion.div key={`${groupKey}-${section}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+            <motion.div key={section} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.15 }}>
               {SECTIONS[section]}
             </motion.div>
@@ -3545,13 +3508,6 @@ export default function App() {
           <InviteModal members={allMembers} nextMeeting={nextMeeting} onClose={() => setInviteForDashboard(false)} />
         )}
       </AnimatePresence>
-      {createOpen && (
-        <CreateGroupModal onClose={() => setCreateOpen(false)} onCreated={async (id, wahaError) => {
-          setCreateOpen(false)
-          await reloadGroups(); selectGroup(id); setSection('group-settings')
-          setCreateNote(wahaError ? t('ui.cgWahaFail', { err: wahaError }) : '')
-        }} />
-      )}
       {/* WAHA QR reconnect modal */}
       <AnimatePresence>
         {wahaQrOpen && (
@@ -3565,3 +3521,102 @@ export default function App() {
     </GroupCtx.Provider>
   )
 }
+
+// ─── Owner panel (/owner, task 17g) ──────────────────────────────────────────────────────────────
+
+interface OwnerGroupRow extends GroupRow { whatsapp: string; members: number; guests: number }
+
+function OwnerHome({ onOpen, onLogout }: { onOpen: (g: OwnerGroupRow, section: Section) => void; onLogout: () => void }) {
+  const { t } = useTranslation()
+  const [list, setList] = useState<OwnerGroupRow[] | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [note, setNote] = useState('')
+  const load = useCallback(async () => {
+    const r = await api('/api/owner/groups')
+    if (r.ok) setList(await r.json())
+  }, [])
+  useEffect(() => { load() }, [load])
+  const th = 'px-3 py-2 text-start text-xs font-semibold text-gray-500'
+  const btn = 'px-3 py-1.5 rounded-lg text-xs font-medium'
+  return (
+    <div className="min-h-screen bg-gray-100">
+      <div className="bg-indigo-700 text-white px-4 py-3 flex items-center gap-3">
+        <span className="font-black tracking-wider">BNI</span>
+        <span className="font-semibold">{t('ui.ownerPanel')}</span>
+        <div className="ml-auto flex items-center gap-2">
+          <LangSwitcher />
+          <button onClick={onLogout} className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs flex items-center gap-1.5"><LogOut size={14} /> {t('nav.logout')}</button>
+        </div>
+      </div>
+      <div className="p-3 sm:p-6 max-w-6xl mx-auto space-y-5">
+        {note && (
+          <div className="bg-amber-100 text-amber-900 text-sm px-4 py-2 rounded-xl flex items-center gap-2">
+            <span className="flex-1">{note}</span><button onClick={() => setNote('')}><X size={14} /></button>
+          </div>
+        )}
+        <div className="flex items-center gap-3">
+          <h1 className="text-2xl font-bold text-gray-900">{t('ui.ownerGroups')}</h1>
+          <button onClick={() => setCreateOpen(true)} className="ml-auto flex items-center gap-1.5 px-4 py-2 rounded-xl text-white text-sm font-semibold" style={{ background: RED }}>
+            <Plus size={16} /> {t('ui.createGroup')}
+          </button>
+        </div>
+        <div className="bg-white rounded-2xl shadow-sm overflow-x-auto">
+          {list === null ? <div className="p-8 flex justify-center"><Loader2 className="animate-spin text-gray-400" /></div> : (
+            <table className="w-full text-sm">
+              <thead><tr className="border-b border-gray-100">
+                <th className={th}>{t('ui.groupName')}</th><th className={th}>Slug</th><th className={th}>{t('ui.colStatus')}</th>
+                <th className={th}>WhatsApp</th><th className={th}>{t('ui.colMembers')}</th><th className={th}>{t('ui.colGuests')}</th><th />
+              </tr></thead>
+              <tbody>
+                {list.map(g => (
+                  <tr key={g.id} className="border-b border-gray-50">
+                    <td className="px-3 py-2 font-medium text-gray-900">{g.name}</td>
+                    <td className="px-3 py-2 text-gray-500" dir="ltr">{g.slug}</td>
+                    <td className="px-3 py-2">
+                      <span className={cn('px-2 py-0.5 rounded-full text-xs font-semibold', g.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-800')}>
+                        {g.status === 'active' ? t('ui.statusActiveShort') : t('ui.statusSetup')}</span>
+                    </td>
+                    <td className="px-3 py-2"><span className={cn('text-xs font-medium', g.whatsapp === 'WORKING' ? 'text-green-600' : 'text-red-500')} dir="ltr">{g.whatsapp}</span></td>
+                    <td className="px-3 py-2">{g.members}</td>
+                    <td className="px-3 py-2">{g.guests}</td>
+                    <td className="px-3 py-2">
+                      <div className="flex gap-2 justify-end flex-wrap">
+                        <button onClick={() => onOpen(g, 'group-settings')} className={cn(btn, 'bg-gray-100 hover:bg-gray-200')}>{t('ui.openCard')}</button>
+                        <button onClick={() => onOpen(g, 'dashboard')} className={cn(btn, 'text-white')} style={{ background: RED }}>{t('ui.openAsAdmin')}</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        <div>
+          <h2 className="text-lg font-bold text-gray-900 mb-2">{t('ui.ownerLetters')}</h2>
+          <MailReviewSection />
+        </div>
+      </div>
+      {createOpen && (
+        <CreateGroupModal onClose={() => setCreateOpen(false)} onCreated={async (id, wahaError) => {
+          setCreateOpen(false)
+          await load()
+          setNote(wahaError ? t('ui.cgWahaFail', { err: wahaError }) : '')
+          const r = await api('/api/owner/groups'); if (r.ok) { const l: OwnerGroupRow[] = await r.json(); setList(l); const g = l.find(x => x.id === id); if (g) onOpen(g, 'group-settings') }
+        }} />
+      )}
+    </div>
+  )
+}
+
+function OwnerApp() {
+  const [authed, setAuthed] = useState(() => !!localStorage.getItem(TOKEN_KEY))
+  const [open, setOpen] = useState<{ group: OwnerGroupRow; section: Section } | null>(null)
+  const logout = () => { localStorage.removeItem(TOKEN_KEY); selectedGroupId = ''; setOpen(null); setAuthed(false) }
+  if (!authed) return <LoginScreen onLogin={() => setAuthed(true)} />
+  if (open) {
+    return <AdminApp key={open.group.id} owner={{ group: open.group, section: open.section, back: () => { selectedGroupId = ''; setOpen(null) } }} />
+  }
+  return <OwnerHome onLogout={logout} onOpen={(g, section) => { selectedGroupId = String(g.id); setOpen({ group: g, section }) }} />
+}
+
+export default function App() { return OWNER_PAGE ? <OwnerApp /> : <AdminApp /> }

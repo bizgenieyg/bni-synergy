@@ -248,13 +248,14 @@ const get = async (p, headers = {}) => { const r = await fetch(base + p, { heade
 test('server: start', async () => {
   port = 39000 + Math.floor(Math.random() * 900);
   base = `http://127.0.0.1:${port}`;
-  server = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(port), ADMIN_PASSWORD: 'iso-test-pw', WAHA_URL: 'http://127.0.0.1:1', MAIL_INTAKE_SECRET: '' }, stdio: 'ignore' });
+  server = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(port), ADMIN_PASSWORD: 'iso-test-pw', OWNER_PASSWORD: 'iso-owner-pw', WAHA_URL: 'http://127.0.0.1:1', MAIL_INTAKE_SECRET: '' }, stdio: 'ignore' });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/api/test')).ok) return; } catch {} await new Promise(r => setTimeout(r, 250)); }
   assert.fail('server did not start');
 });
 
 const token = () => require('../services/authGuard').makeStaticToken('iso-test-pw');
 const admin = () => ({ Authorization: 'Bearer ' + token() });
+const owner = () => ({ Authorization: 'Bearer ' + require('../services/authGuard').makeOwnerToken('iso-owner-pw') });
 
 test('server: public /api/settings returns only the requested group, never another one', async () => {
   const a = (await get('/api/settings?group=synergy')).body;
@@ -276,9 +277,14 @@ test('server: unknown group is an error; no group parameter is the legacy group 
   // a public caller cannot pick a group through group_id: it is ignored (group 1), not honoured
   assert.equal((await get('/api/settings?group_id=2')).body.group_name, legacy.group_name);
   assert.equal((await get('/api/group?group_id=2')).status, 401);
-  assert.equal((await get('/api/group?group_id=abc', admin())).status, 400);
-  assert.equal((await get('/api/group?group_id=999', admin())).status, 404);
-  assert.equal((await get('/api/group?group_id=2', admin())).body.name, 'Second Group');
+  assert.equal((await get('/api/group?group_id=abc', owner())).status, 400);
+  assert.equal((await get('/api/group?group_id=999', owner())).status, 404);
+  assert.equal((await get('/api/group?group_id=2', owner())).body.name, 'Second Group');
+  // a group admin is bound to its group by the token: naming another group is a 403, naming its own is fine
+  assert.equal((await get('/api/group?group_id=2', admin())).status, 403);
+  assert.equal((await get('/api/group?group=second', admin())).status, 403);
+  assert.equal((await get('/api/group?group_id=1', admin())).status, 200);
+  assert.equal((await get('/api/group', admin())).body.id, 1);
   const guestPage = await fetch(base + '/guest?group=nope');
   assert.equal(guestPage.status, 404);
 });
@@ -300,9 +306,9 @@ test('language: the server stores none; only the group default changes, only by 
   const put = async (h, body) => (await fetch(base + '/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...h }, body: JSON.stringify(body) })).status;
   assert.equal(await put({}, { key: 'lang', value: 'he' }), 401);        // no token
   assert.equal(await put(admin(), { key: 'lang', value: 'he' }), 400);   // not a settings key at all
-  const before = (await get('/api/group?group_id=2', admin())).body.default_language;
+  const before = (await get('/api/group?group_id=2', owner())).body.default_language;
   await fetch(base + '/api/group?group_id=1', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...admin() }, body: JSON.stringify({ default_language: 'en' }) });
-  assert.equal((await get('/api/group?group_id=2', admin())).body.default_language, before); // other group unchanged
+  assert.equal((await get('/api/group?group_id=2', owner())).body.default_language, before); // other group unchanged
   assert.equal((await get('/api/group?group_id=1', admin())).body.default_language, 'en');
   const src = fs.readFileSync(path.join(ROOT, 'src', 'App.tsx'), 'utf8') + fs.readFileSync(path.join(ROOT, 'src', 'i18n.ts'), 'utf8');
   assert.ok(/localStorage\.setItem\('lang'/.test(src));                  // the user's choice goes to the browser
