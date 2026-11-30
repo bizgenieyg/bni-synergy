@@ -217,4 +217,13 @@ strip non-digits → if starts with 0, replace with 972 → append @c.us
 - Anything that does not fit (unknown/ambiguous name, group not active, inviter not in that group) waits in the admin section **Needs review**. Nothing is guessed. A letter with no group name at all (old format) is group 1.
 - When the guest is created, the inviter gets two WhatsApp messages: a notice and the invitation to forward as is. The guest is never written to by the letter.
 - A guest gets automatic messages only after he ticked the consent box in the guest form (`consent_at`). The check is in one place (`services/whatsapp.js`).
-- A group is `draft` after `scripts/create-group.js`; only `active` groups receive letters and automatic messages: `node scripts/set-group-status.js <id> active`.
+- A group is in `setup` after creation; only `active` groups receive letters and automatic messages (see below).
+
+
+## Connecting a group (task 17f)
+
+- **Group selector** in the admin sidebar. The choice lives in this browser (`localStorage`) and goes to the server as `X-Group-Id` with every admin request; the server validates it (number, existing group) and refuses ids of rows that belong to another group. The group name is always on screen; a group in setup has an amber marker.
+- **Create group** (admin form or `node scripts/create-group.js "<name>" <slug> [timezone] [language]`, same code in `services/groupSetup.js`): status `setup`, Hebrew by default, standard position dictionary, WAHA session named after the slug. A WAHA error does not stop creation; it is shown and the session can be created later from Group settings.
+- **Readiness checklist** (Group settings, while the group is in setup): at least one member; hospitality head (position with `notify_unconfirmed`, member marked head); meeting day and time; group name in letters; WhatsApp session `WORKING` (asked from WAHA). Optional: guest history, payment. `POST /api/group/status {status:'active'}` and `node scripts/set-group-status.js <slug|id> active|setup` check the same conditions and answer with the list of what is missing.
+- **Until `active`** a group runs nothing: crons are skipped (one log line per day), every WhatsApp send function of the group is a no-op with a `[Gate]` log line, letters go to the review queue with reason `group_inactive`.
+- **Import** (Group settings, CSV/XLSX, UTF-8): members (name, phone; email, positions, profession optional) and guest history (name, phone, inviter, date DD/MM/YY; email, profession, status optional). Preview first, then confirm. Rows with an unmatched inviter (exact name, this group only), unknown position, bad phone/date, future date or unknown status are not created and are listed in a downloadable report. Same file again creates nothing. Imported guests have `imported=1`, never receive messages, and count only in visit counters (a "did not come" row is not a visit).

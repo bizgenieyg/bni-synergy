@@ -37,7 +37,27 @@ const GROUP1 = db.DEFAULT_GROUP;
 // Version of the consent text the guest form shows (stored with consent_at). Change it when the wording changes.
 const CONSENT_VERSION = 'v1';
 const meetingDateFor = gid => groups.meetingDateFor(gid);
-const waFor = gid => { const g = groups.getGroup(gid); return whatsapp.forSession(g && g.waha_session); };
+// WhatsApp API of a group. Until the group is ACTIVE nothing is sent through it (guests, members, broadcasts,
+// reminders): every send function skips with a log line. The status is read at call time, so caches stay valid.
+const WA_SEND_FNS = new Set(['sendMessage', 'sendGroupMessage', 'sendImage', 'sendToGuest', 'sendImageToGuest', 'broadcast', 'sendWithDelay', 'sendSequence']);
+const waFor = gid => {
+  const g0 = groups.getGroup(gid);
+  const real = whatsapp.forSession(g0 && g0.waha_session);
+  return new Proxy(real, {
+    get(target, key) {
+      const v = target[key];
+      if (!WA_SEND_FNS.has(key)) return v;
+      return async (...args) => {
+        const g = groups.getGroup(gid);
+        if (g && g.status === 'active') return v.apply(target, args);
+        console.log(`[Gate] group ${gid} (${g ? g.slug : '?'}) is in setup: "${String(key)}" skipped`);
+        if (key === 'broadcast') return (args[0] || []).map(r => ({ phone: r && r.phone, status: 'skipped_group_not_active' }));
+        if (key === 'sendWithDelay') return { sent: 0, failed: 0, skipped: (args[0] || []).length, errors: [] };
+        return { skipped: 'group_not_active' };
+      };
+    },
+  });
+};
 const PUBLIC_BASE = (process.env.PUBLIC_BASE_URL || 'https://bnisynergy.biz').replace(/\/$/, '');
 const groupName = gid => (groups.getGroup(gid) || {}).name || 'BNI';
 // Links that the system sends out always carry the group.
@@ -262,27 +282,53 @@ app.post('/api/admin/login', (req, res) => {
 // services/authGuard.js PUBLIC_ROUTES. Registered before all other /api routes.
 app.use('/api', auth.guard);
 
-// Which group a request works on: ?group=<slug> (anyone) or ?group_id=<n> (admin only).
-// An unknown group is an error (404), never silently replaced by group 1.
-// A request with NO group parameter is a legacy link/page from before groups existed and means group 1;
-// every link the system sends out carries ?group=<slug>.
+// Which group a request works on.
+//  - admin: header X-Group-Id (the admin UI sends it with every request) or ?group_id=<n>; it must be a number of an
+//    existing group, otherwise 400/404. Whoever is not admin cannot choose a group this way.
+//  - public: ?group=<slug>.
+// An unknown group is an error (404), never silently replaced by group 1. A request with NO group at all is a legacy
+// link/page from before groups existed and means group 1; every link the system sends out carries ?group=<slug>.
+// An admin request that names a group may only touch rows of THAT group: ids of members/guests/... of another group are 404.
 app.use('/api', (req, res, next) => {
   const q = req.query;
+  const isAdmin = auth.isAdminRequest(req);
+  const rawId = isAdmin ? (q.group_id ?? req.get('x-group-id')) : undefined;   // an explicit ?group_id= wins over the header
+  if (rawId !== undefined) {
+    if (!/^\d+$/.test(String(rawId))) return res.status(400).json({ error: 'group_id must be a number' });
+    const g = groups.getGroup(Number(rawId));
+    if (!g) return res.status(404).json({ error: 'group not found' });
+    req.groupId = g.id;
+    req.groupExplicit = true;
+    return next();
+  }
   if (q.group !== undefined) {
     const g = groups.getGroupBySlug(q.group);
     if (!g) return res.status(404).json({ error: 'group not found' });
     req.groupId = g.id;
     return next();
   }
-  if (q.group_id !== undefined && auth.isAdminRequest(req)) {
-    if (!/^\d+$/.test(String(q.group_id))) return res.status(400).json({ error: 'group_id must be a number' });
-    const g = groups.getGroup(Number(q.group_id));
-    if (!g) return res.status(404).json({ error: 'group not found' });
-    req.groupId = g.id;
-    return next();
-  }
   req.groupId = GROUP1;       // legacy: no group in the request
   req.groupImplicit = true;
+  next();
+});
+
+// Rows addressed by id in the URL belong to one group; with an explicit admin group they must be that group's.
+const OWNED_BY_ID = [
+  [/^\/api\/members\/(\d+)(?:\/|$)/, 'members', Number],
+  [/^\/api\/guests\/([0-9a-f-]{36})(?:\/|$)/i, 'guests', String],
+  [/^\/api\/presentations\/(\d+)(?:\/|$)/, 'presentations', Number],
+  [/^\/api\/group-value\/(\d+)(?:\/|$)/, 'group_value', Number],
+  [/^\/api\/meeting-stats\/(\d+)(?:\/|$)/, 'meeting_stats', Number],
+];
+app.use('/api', (req, res, next) => {
+  if (!req.groupExplicit) return next();
+  for (const [re, table, cast] of OWNED_BY_ID) {
+    const m = re.exec(req.path ? '/api' + req.path : '');
+    if (!m) continue;
+    const row = db.db.prepare(`SELECT group_id FROM ${table} WHERE id = ?`).get(cast(m[1]));
+    if (row && row.group_id !== req.groupId) return res.status(404).json({ error: 'not found in this group' });
+    break;
+  }
   next();
 });
 
@@ -874,6 +920,69 @@ app.put('/api/group', (req, res) => {
   if (r.error) return res.status(400).json({ error: r.error });
   wavesCache.delete(req.groupId); catalogCache.delete(req.groupId); // they hold the WhatsApp session of the group
   res.json({ success: true, group: r.group, next_meeting: meetingDateFor(req.groupId) });
+});
+
+// ─── Connecting a group (task 17f): list, create, readiness checklist, activation, import ───────────────────
+
+const groupSetup = require('./services/groupSetup');
+const importer = require('./services/importer');
+const importUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+
+app.get('/api/groups', (req, res) => {
+  res.json(groups.listGroups().map(g => ({ id: g.id, slug: g.slug, name: g.name, status: g.status, default_language: g.default_language })));
+});
+
+app.post('/api/groups', async (req, res) => {
+  const { name, slug, timezone, language } = req.body || {};
+  const r = await groupSetup.createGroupWithSession(groups, waha, { name, slug, timezone, language });
+  if (r.error) return res.status(400).json({ error: r.error });
+  res.status(201).json({ group: { id: r.group.id, slug: r.group.slug, name: r.group.name, status: r.group.status, default_language: r.group.default_language }, wahaError: r.wahaError });
+});
+
+// WAHA session of the selected group (e.g. after WAHA was down when the group was created)
+app.post('/api/group/waha-session', async (req, res) => {
+  const g = groups.getGroup(req.groupId);
+  try {
+    const r = await waha.createSession(g.waha_session);
+    res.json({ session: g.waha_session, ...r });
+  } catch (err) {
+    res.status(502).json({ error: `WAHA: ${err.message}` });
+  }
+});
+
+app.get('/api/group/readiness', async (req, res) => {
+  const g = groups.getGroup(req.groupId);
+  const { status } = await waha.getSession(g.waha_session);
+  res.json(groupSetup.readiness(db, groups, req.groupId, status));
+});
+
+// body { status: 'active' | 'setup' }. Activation is refused with the list of what is missing.
+app.post('/api/group/status', async (req, res) => {
+  const status = req.body && req.body.status;
+  if (status === 'active') {
+    const r = await groupSetup.activateGroup(db, groups, waha, req.groupId);
+    if (r.error) return res.status(409).json({ error: r.error, missing: r.missing || [] });
+    return res.json({ success: true, status: r.group.status });
+  }
+  if (status === 'setup') {
+    const r = groupSetup.deactivateGroup(groups, req.groupId);
+    if (r.error) return res.status(400).json({ error: r.error });
+    return res.json({ success: true, status: r.group.status });
+  }
+  res.status(400).json({ error: 'status: active or setup' });
+});
+
+// multipart: file + commit=1. Without commit it only previews. Works inside the selected group only.
+app.post('/api/import/:kind', importUpload.single('file'), (req, res) => {
+  const kind = req.params.kind;
+  if (kind !== 'members' && kind !== 'guests') return res.status(404).json({ error: 'unknown import' });
+  if (!req.file) return res.status(400).json({ error: 'file is required' });
+  const commit = String((req.body || {}).commit || '') === '1';
+  const filename = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+  const out = importer.runImport(db, groups, req.groupId, kind, req.file.buffer, filename, { commit });
+  if (out.fileError) return res.status(400).json({ error: out.fileError });
+  if (commit) console.log(`[Import] group ${req.groupId}: ${kind} created ${out.created}, duplicates ${out.counts.duplicate}, errors ${out.counts.error}`);
+  res.json(out);
 });
 
 app.get('/api/positions', (req, res) => {

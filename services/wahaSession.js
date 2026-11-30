@@ -118,6 +118,17 @@ function createWahaClient({ url, apiKey, fetchImpl = fetch }) {
       if (!r.ok) r = await call('/api/sessions/start', { method: 'POST', body: { name: session }, timeout: 10000 });
       if (!r.ok) throw new Error(`WAHA answered ${r.status}`);
     },
+    // New session for a group (started, waits for the QR). An already existing session is fine.
+    // -> { created: true } | { created: false, existed: true }; throws when WAHA does not answer or refuses.
+    async createSession(session) {
+      const r = await call('/api/sessions', { method: 'POST', body: { name: session, start: true }, timeout: 15000 });
+      if (r.ok) return { created: true };
+      if (r.status === 422 || r.status === 409) {
+        const cur = await this.getSession(session);
+        if (cur.status !== 'NOT_FOUND' && cur.status !== 'UNAVAILABLE') return { created: false, existed: true };
+      }
+      throw new Error(`WAHA answered ${r.status}`);
+    },
     // stop + logout (unlink the number)
     async disconnect(session) {
       const lo = await call(`/api/sessions/${enc(session)}/logout`, { method: 'POST', body: {}, timeout: 10000 });

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import React, { useState, useEffect, useCallback, useRef, useMemo, createContext, useContext } from 'react'
 import './i18n'
 import { useTranslation } from 'react-i18next'
 import {
@@ -137,6 +137,14 @@ type Period = 'week' | 'month' | 'quarter' | 'year' | 'all'
 
 // ─── API helpers ────────────────────────────────────────────────────────────
 
+// The group the admin works with. It is kept in this browser and sent as X-Group-Id with EVERY admin request,
+// so every screen shows and changes only that group (the server checks the id in every request).
+let selectedGroupId = (() => { try { return localStorage.getItem('admin_group_id') || '' } catch { return '' } })()
+function rememberGroup(id: number) {
+  selectedGroupId = String(id)
+  try { localStorage.setItem('admin_group_id', selectedGroupId) } catch { /* no storage: the choice lasts until reload */ }
+}
+
 async function api(path: string, opts?: RequestInit) {
   const token = localStorage.getItem('admin_token')
   const res = await fetch(path, {
@@ -144,6 +152,8 @@ async function api(path: string, opts?: RequestInit) {
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      // an explicit ?group_id= in the path (reading another group on purpose) wins over the selected group
+      ...(selectedGroupId && !/[?&]group_id=/.test(path) ? { 'X-Group-Id': selectedGroupId } : {}),
       ...(opts?.headers || {}),
     },
   })
@@ -267,16 +277,12 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
 
 // ─── Language Switcher ───────────────────────────────────────────────────────
 
-// Name of the group the admin works with (from the group's settings, never fixed in the code).
-let groupNameCache = ''
-function useGroupName(): string {
-  const [name, setName] = useState(groupNameCache)
-  useEffect(() => {
-    if (groupNameCache) return
-    api('/api/group').then(r => r.json()).then(g => { groupNameCache = g?.name || ''; setName(groupNameCache) }).catch(() => {})
-  }, [])
-  return name
-}
+// Groups of the owner and the selected one (the name always comes from the group's own settings).
+interface GroupRow { id: number; slug: string; name: string; status: 'setup' | 'active'; default_language: string }
+const GroupCtx = createContext<{ groups: GroupRow[]; current: GroupRow | null; select: (id: number) => void; reload: () => Promise<void>; create: () => void }>(
+  { groups: [], current: null, select: () => {}, reload: async () => {}, create: () => {} })
+const useGroups = () => useContext(GroupCtx)
+function useGroupName(): string { return useGroups().current?.name || '' }
 
 function GroupNameLabel() { return <>{useGroupName()}</> }
 
@@ -345,6 +351,7 @@ function Sidebar({ section, collapsed, onNav, onCollapse, onLogout, wahaOk, onWa
           }
         </button>
       </div>
+      <GroupSwitcher collapsed={collapsed} />
       <nav className="flex-1 py-3 overflow-y-auto overflow-x-hidden">
         {NAV.map(item => (
           <button key={item.id} onClick={() => onNav(item.id)} title={collapsed ? item.label : undefined}
@@ -2688,6 +2695,7 @@ interface GroupInfo {
 
 function GroupSettingsSection() {
   const { t, i18n } = useTranslation()
+  const { reload: reloadGroups } = useGroups()
   const [g, setG] = useState<GroupInfo | null>(null)
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -2711,7 +2719,7 @@ function GroupSettingsSection() {
         payment_amount: g.payment_amount ?? '', meeting_weekday: g.meeting_weekday ?? '', meeting_time: g.meeting_time ?? '',
       }) })
       const d = await r.json()
-      if (r.ok) { setG(prev => prev ? { ...prev, ...d.group, next_meeting: d.next_meeting, schedule_set: d.group.meeting_weekday !== null } : prev); setMsg({ ok: true, text: t('ui.saved') }) }
+      if (r.ok) { setG(prev => prev ? { ...prev, ...d.group, next_meeting: d.next_meeting, schedule_set: d.group.meeting_weekday !== null } : prev); setMsg({ ok: true, text: t('ui.saved') }); reloadGroups() }
       else setMsg({ ok: false, text: d.error || 'Error' })
     } finally { setSaving(false) }
   }
@@ -2721,6 +2729,7 @@ function GroupSettingsSection() {
   return (
     <div className="space-y-5 max-w-2xl">
       <h1 className="text-2xl font-bold text-gray-900">{t('ui.groupSettings')}</h1>
+      <ReadinessPanel />
 
       <div className="bg-white rounded-2xl p-5 shadow-sm space-y-4">
         <div>
@@ -2813,6 +2822,245 @@ function GroupSettingsSection() {
         </button>
         {msg && <span className={cn('text-sm', msg.ok ? 'text-green-600' : 'text-red-600')}>{msg.text}</span>}
       </div>
+
+      <ImportPanel kind="members" />
+      <ImportPanel kind="guests" />
+    </div>
+  )
+}
+
+// ─── Connecting a group: selector, create form, readiness checklist, import ────────────────────────
+
+const TIMEZONES = ['Asia/Jerusalem', 'Europe/Kyiv', 'Europe/Moscow', 'Europe/London', 'America/New_York', 'UTC']
+
+// Group names are always visible: a bar on top of every screen; a group in setup gets a loud marker.
+function GroupBar() {
+  const { t } = useTranslation()
+  const { current } = useGroups()
+  if (!current) return null
+  const setup = current.status === 'setup'
+  return (
+    <div className={cn('flex items-center gap-2 px-4 py-2 text-sm font-semibold', setup ? 'bg-amber-400 text-amber-950' : 'bg-gray-800 text-white')}>
+      <span className="truncate">{t('ui.groupLabel')}: {current.name}</span>
+      {setup && <span className="px-2 py-0.5 rounded-full bg-amber-950 text-amber-100 text-xs flex-shrink-0">{t('ui.statusSetup')} — {t('ui.setupNotRunning')}</span>}
+    </div>
+  )
+}
+
+function GroupSwitcher({ collapsed }: { collapsed: boolean }) {
+  const { t } = useTranslation()
+  const { groups, current, select, create } = useGroups()
+  if (collapsed || !current) return null
+  return (
+    <div className="px-3 py-3 border-b border-white/10 space-y-2">
+      <label className="text-[10px] font-semibold text-white/40 tracking-widest uppercase">{t('ui.groupLabel')}</label>
+      <select value={current.id} onChange={e => select(Number(e.target.value))}
+        className="w-full bg-white/10 text-white text-sm rounded-lg px-2 py-1.5 border border-white/10 focus:outline-none">
+        {groups.map(g => <option key={g.id} value={g.id} className="text-gray-900">{g.name}{g.status === 'setup' ? ` (${t('ui.statusSetup')})` : ''}</option>)}
+      </select>
+      <button onClick={create} className="w-full flex items-center justify-center gap-1.5 text-xs text-white/70 hover:text-white py-1 rounded-lg hover:bg-white/10">
+        <Plus size={14} /> {t('ui.createGroup')}
+      </button>
+    </div>
+  )
+}
+
+function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number, wahaError: string) => void }) {
+  const { t } = useTranslation()
+  const [f, setF] = useState({ name: '', slug: '', timezone: 'Asia/Jerusalem', language: 'he' })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const input = 'w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-red-400'
+  const submit = async () => {
+    setBusy(true); setErr('')
+    try {
+      const r = await api('/api/groups', { method: 'POST', body: JSON.stringify(f) })
+      const d = await r.json()
+      if (!r.ok) setErr(d.error || 'Error')
+      else onCreated(d.group.id, d.wahaError || '')
+    } finally { setBusy(false) }
+  }
+  return (
+    <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-2xl p-5 w-full max-w-md space-y-3" onClick={e => e.stopPropagation()}>
+        <h2 className="text-lg font-bold text-gray-900">{t('ui.createGroup')}</h2>
+        <div><label className="text-xs font-medium text-gray-500 block mb-1">{t('ui.groupName')}</label>
+          <input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} className={input} autoFocus /></div>
+        <div><label className="text-xs font-medium text-gray-500 block mb-1">Slug</label>
+          <input value={f.slug} onChange={e => setF({ ...f, slug: e.target.value.toLowerCase() })} dir="ltr" placeholder="rishon-north" className={cn(input, LTR_INPUT)} />
+          <p className="text-xs text-gray-400 mt-1">{t('ui.slugHint')}</p></div>
+        <div className="grid grid-cols-2 gap-3">
+          <div><label className="text-xs font-medium text-gray-500 block mb-1">{t('ui.timezone')}</label>
+            <select value={f.timezone} onChange={e => setF({ ...f, timezone: e.target.value })} className={input}>
+              {TIMEZONES.map(z => <option key={z}>{z}</option>)}</select></div>
+          <div><label className="text-xs font-medium text-gray-500 block mb-1">{t('ui.defaultLanguage')}</label>
+            <select value={f.language} onChange={e => setF({ ...f, language: e.target.value })} className={input}>
+              <option value="he">עברית</option><option value="ru">Русский</option><option value="en">English</option></select></div>
+        </div>
+        {err && <p className="text-sm text-red-600">{err}</p>}
+        <div className="flex gap-2 justify-end pt-1">
+          <button onClick={onClose} className="px-4 py-2 rounded-xl text-sm text-gray-600 hover:bg-gray-100">{t('ui.cgCancel')}</button>
+          <button onClick={submit} disabled={busy || !f.name.trim() || !f.slug.trim()}
+            className="px-4 py-2 rounded-xl text-white text-sm font-semibold disabled:opacity-50 flex items-center gap-2" style={{ background: RED }}>
+            {busy && <Loader2 size={14} className="animate-spin" />} {t('ui.createGroup')}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+interface Readiness { items: { key: string; ok: boolean; detail?: string }[]; optional: { guest_history: number; payment: boolean }; ready: boolean; missing: string[] }
+
+function ReadinessPanel() {
+  const { t } = useTranslation()
+  const { current, reload } = useGroups()
+  const [r, setR] = useState<Readiness | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [connect, setConnect] = useState(false)
+  const load = useCallback(() => api('/api/group/readiness').then(x => x.json()).then(setR).catch(() => {}), [])
+  useEffect(() => { load(); const id = setInterval(load, 15_000); return () => clearInterval(id) }, [load])
+  if (!current || !r) return null
+
+  const setStatus = async (status: 'active' | 'setup') => {
+    setBusy(true); setMsg('')
+    try {
+      const res = await api('/api/group/status', { method: 'POST', body: JSON.stringify({ status }) })
+      const d = await res.json()
+      if (!res.ok) setMsg(`${t('ui.activateRefused')}: ${(d.missing || []).map((k: string) => t(`ui.rd_${k}`)).join(', ') || d.error}`)
+      await reload(); await load()
+    } finally { setBusy(false) }
+  }
+  const createSession = async () => {
+    setMsg('')
+    const res = await api('/api/group/waha-session', { method: 'POST', body: '{}' })
+    if (!res.ok) setMsg((await res.json()).error || 'Error')
+    await load()
+  }
+
+  if (current.status === 'active') {
+    return (
+      <div className="bg-white rounded-2xl p-4 shadow-sm flex items-center gap-3 flex-wrap">
+        <span className="text-sm text-green-700 font-semibold flex items-center gap-1.5"><CheckCircle2 size={16} /> {t('ui.statusActive')}</span>
+        <button onClick={() => { if (confirm(t('ui.backToSetupConfirm'))) setStatus('setup') }} disabled={busy}
+          className="ml-auto text-xs text-gray-500 hover:text-red-600 underline">{t('ui.backToSetup')}</button>
+        {msg && <p className="w-full text-sm text-red-600">{msg}</p>}
+      </div>
+    )
+  }
+  const wa = r.items.find(i => i.key === 'whatsapp')
+  return (
+    <div className="bg-white rounded-2xl p-5 shadow-sm space-y-3 border-2 border-amber-300">
+      <p className="text-sm font-semibold text-gray-800">{t('ui.readyTitle')}</p>
+      <p className="text-xs text-gray-500">{t('ui.readyHint')}</p>
+      <ul className="space-y-1.5">
+        {r.items.map(i => (
+          <li key={i.key} className="flex items-center gap-2 text-sm">
+            <span className={cn('w-5 h-5 rounded-full flex items-center justify-center text-white text-xs flex-shrink-0', i.ok ? 'bg-green-500' : 'bg-gray-300')}>{i.ok ? '✓' : ''}</span>
+            <span className={i.ok ? 'text-gray-700' : 'text-gray-900 font-medium'}>{t(`ui.rd_${i.key}`)}</span>
+            {i.key === 'whatsapp' && !i.ok && (
+              <span className="flex items-center gap-2 ml-auto flex-shrink-0">
+                <span className="text-xs text-gray-400" dir="ltr">{i.detail}</span>
+                {i.detail === 'NOT_FOUND'
+                  ? <button onClick={createSession} className="text-xs px-2 py-1 rounded-lg bg-gray-100 hover:bg-gray-200">{t('ui.createSession')}</button>
+                  : <button onClick={() => setConnect(true)} className="text-xs px-2 py-1 rounded-lg bg-gray-100 hover:bg-gray-200">{t('ui.connectWhatsapp')}</button>}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-gray-400">
+        {t('ui.readyOptional')}: {t('ui.rd_history')} — {r.optional.guest_history}; {t('ui.rd_payment')} — {r.optional.payment ? t('ui.yesWord') : t('ui.noWord')}
+      </p>
+      <div className="flex items-center gap-3 flex-wrap">
+        <button onClick={() => setStatus('active')} disabled={busy || !r.ready}
+          className="px-5 py-2.5 rounded-xl text-white text-sm font-semibold disabled:opacity-40 flex items-center gap-2" style={{ background: RED }}>
+          {busy && <Loader2 size={14} className="animate-spin" />} {t('ui.activateGroup')}
+        </button>
+        {!r.ready && <span className="text-xs text-gray-500">{t('ui.activateDisabled')}</span>}
+        {msg && <span className="text-sm text-red-600">{msg}</span>}
+      </div>
+      {connect && <WahaConnectModal onClose={() => { setConnect(false); load() }} onConnected={() => { load() }} />}
+      {wa && null}
+    </div>
+  )
+}
+
+interface ImportResult {
+  kind: string; created?: number; reportCsv: string
+  counts: { ok: number; duplicate: number; error: number; repeat: number; total: number }
+  rows: { line: number; status: 'ok' | 'duplicate' | 'error'; reasons: { code: string; msg: string }[]; notes?: { msg: string }[]; data: { name: string; phone: string } }[]
+}
+
+function ImportPanel({ kind }: { kind: 'members' | 'guests' }) {
+  const { t } = useTranslation()
+  const [file, setFile] = useState<File | null>(null)
+  const [res, setRes] = useState<ImportResult | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  const send = async (f: File, commit: boolean) => {
+    setBusy(true); setErr('')
+    try {
+      const fd = new FormData(); fd.append('file', f); if (commit) fd.append('commit', '1')
+      const token = localStorage.getItem('admin_token')
+      const r = await fetch(`/api/import/${kind}`, { method: 'POST', body: fd, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(selectedGroupId ? { 'X-Group-Id': selectedGroupId } : {}) } })
+      const d = await r.json()
+      if (!r.ok) { setErr(d.error || 'Error'); setRes(null) } else setRes(d)
+    } catch { setErr('Error') } finally { setBusy(false) }
+  }
+  const report = () => {
+    if (!res) return
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([res.reportCsv], { type: 'text/csv;charset=utf-8' }))
+    a.download = `import-${kind}-report.csv`; a.click(); URL.revokeObjectURL(a.href)
+  }
+  const bad = res ? res.rows.filter(r => r.status !== 'ok') : []
+  return (
+    <div className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
+      <p className="text-sm font-semibold text-gray-700">{t(kind === 'members' ? 'ui.importMembers' : 'ui.importGuests')}</p>
+      <p className="text-xs text-gray-500">{t(kind === 'members' ? 'ui.importMembersHint' : 'ui.importGuestsHint')}</p>
+      <input ref={inputRef} type="file" accept=".csv,.xlsx" className="text-sm"
+        onChange={e => { const f = e.target.files?.[0] || null; setFile(f); setRes(null); if (f) send(f, false) }} />
+      {busy && <Loader2 size={16} className="animate-spin text-gray-400" />}
+      {err && <p className="text-sm text-red-600">{err}</p>}
+      {res && (
+        <div className="space-y-2">
+          <p className="text-sm">
+            {res.created !== undefined
+              ? <span className="text-green-700 font-semibold">{t('ui.importCreated')}: {res.created}</span>
+              : <span className="text-gray-700 font-semibold">{t('ui.importPreview')}</span>}
+            {' · '}{t('ui.importOk')}: {res.counts.ok} · {t('ui.importDup')}: {res.counts.duplicate} · {t('ui.importErr')}: {res.counts.error}
+            {kind === 'guests' && res.counts.repeat > 0 && <> · {t('ui.importRepeat')}: {res.counts.repeat}</>}
+          </p>
+          {bad.length > 0 && (
+            <div className="max-h-56 overflow-auto border border-gray-100 rounded-xl">
+              <table className="w-full text-xs">
+                <tbody>
+                  {bad.slice(0, 100).map(r => (
+                    <tr key={r.line} className="border-b border-gray-50">
+                      <td className="px-2 py-1 text-gray-400" dir="ltr">#{r.line}</td>
+                      <td className="px-2 py-1">{r.data.name}</td>
+                      <td className={cn('px-2 py-1', r.status === 'error' ? 'text-red-600' : 'text-amber-600')}>{r.reasons.map(x => x.msg).join('; ')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="flex gap-2 flex-wrap">
+            {res.created === undefined && file && res.counts.ok > 0 && (
+              <button onClick={() => send(file, true)} disabled={busy}
+                className="px-4 py-2 rounded-xl text-white text-sm font-semibold disabled:opacity-50" style={{ background: RED }}>
+                {t('ui.importConfirm')} ({res.counts.ok})
+              </button>
+            )}
+            {bad.length > 0 && <button onClick={report} className="px-4 py-2 rounded-xl text-sm bg-gray-100 hover:bg-gray-200 flex items-center gap-1.5"><Download size={14} /> {t('ui.importReport')}</button>}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -3148,6 +3396,28 @@ export default function App() {
       if (g && ['ru', 'en', 'he'].includes(g.default_language) && g.default_language !== i18n.language) i18n.changeLanguage(g.default_language)
     }).catch(() => {})
   }, [authed])
+  // Groups of the owner; the selected one is sent with every request. Screens are re-created on a switch.
+  const [groupList, setGroupList] = useState<GroupRow[] | null>(null)
+  const [groupId, setGroupId] = useState<number | null>(null)
+  const [groupKey, setGroupKey] = useState(0)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [createNote, setCreateNote] = useState('')
+  const reloadGroups = useCallback(async () => {
+    const r = await api('/api/groups')
+    if (!r.ok) return
+    const list: GroupRow[] = await r.json()
+    setGroupList(list)
+    // the module variable is the source of truth for the selection (no side effects inside state updaters)
+    const pick = list.find(g => g.id === Number(selectedGroupId)) || list[0]
+    if (pick) { rememberGroup(pick.id); setGroupId(pick.id) }
+  }, [])
+  useEffect(() => { if (authed) reloadGroups() }, [authed, reloadGroups])
+  const selectGroup = useCallback((id: number) => { rememberGroup(id); setGroupId(id); setGroupKey(k => k + 1); setNextMeeting(''); setAllMembers([]) }, [])
+  const groupCtx = useMemo(() => ({
+    groups: groupList || [], current: (groupList || []).find(g => g.id === groupId) || null,
+    select: selectGroup, reload: reloadGroups, create: () => setCreateOpen(true),
+  }), [groupList, groupId, selectGroup, reloadGroups])
+
   const [section, setSection] = useState<Section>('dashboard')
   const [collapsed, setCollapsed] = useState(false)
   const [inviteForDashboard, setInviteForDashboard] = useState(false)
@@ -3160,7 +3430,7 @@ export default function App() {
   const [wahaQrOpen, setWahaQrOpen] = useState(false)
 
   useEffect(() => {
-    if (!authed) return
+    if (!authed || groupId === null) return
     Promise.all([
       api('/api/settings/next-meeting').then(r => r.json()),
       api('/api/members?active=true').then(r => r.json()),
@@ -3168,7 +3438,7 @@ export default function App() {
       setNextMeeting(s.date || '')
       setAllMembers(m)
     })
-  }, [authed])
+  }, [authed, groupId])
 
   // WAHA status polling — every 60 s
   useEffect(() => {
@@ -3178,10 +3448,11 @@ export default function App() {
         .then(r => r.json())
         .then(d => setWahaOk(!!d.ok))
         .catch(() => setWahaOk(false))
+    setWahaOk(null)
     check()
     const id = setInterval(check, 60_000)
     return () => clearInterval(id)
-  }, [authed])
+  }, [authed, groupId])
 
   // Reset banner dismiss when WhatsApp reconnects
   useEffect(() => { if (wahaOk === true) setWahaBannerDismissed(false) }, [wahaOk])
@@ -3189,6 +3460,7 @@ export default function App() {
   const logout = () => { localStorage.removeItem('admin_token'); setAuthed(false) }
 
   if (!authed) return <LoginScreen onLogin={() => setAuthed(true)} />
+  if (groupList === null || groupId === null) return <div className="min-h-screen flex items-center justify-center"><Loader2 className="animate-spin text-gray-400" /></div>
 
   const sidebarW = isMobile ? 0 : collapsed ? 64 : 240
   const showBanner = wahaOk === false && !wahaBannerDismissed
@@ -3205,6 +3477,7 @@ export default function App() {
   }
 
   return (
+    <GroupCtx.Provider value={groupCtx}>
     <div className="min-h-screen bg-gray-100">
       {isMobile ? (
         <>
@@ -3230,6 +3503,13 @@ export default function App() {
       )}
       <main className="transition-all duration-300 min-h-screen"
         style={isRtl ? { paddingRight: sidebarW } : { paddingLeft: sidebarW }}>
+        <GroupBar />
+        {createNote && (
+          <div className="bg-amber-100 text-amber-900 text-sm px-4 py-2 flex items-center gap-2">
+            <span className="flex-1">{createNote}</span>
+            <button onClick={() => setCreateNote('')}><X size={14} /></button>
+          </div>
+        )}
         {/* WhatsApp disconnection banner */}
         <AnimatePresence>
           {showBanner && (
@@ -3252,7 +3532,7 @@ export default function App() {
         </AnimatePresence>
         <div className="p-3 sm:p-6 max-w-7xl mx-auto">
           <AnimatePresence mode="wait">
-            <motion.div key={section} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+            <motion.div key={`${groupKey}-${section}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.15 }}>
               {SECTIONS[section]}
             </motion.div>
@@ -3265,6 +3545,13 @@ export default function App() {
           <InviteModal members={allMembers} nextMeeting={nextMeeting} onClose={() => setInviteForDashboard(false)} />
         )}
       </AnimatePresence>
+      {createOpen && (
+        <CreateGroupModal onClose={() => setCreateOpen(false)} onCreated={async (id, wahaError) => {
+          setCreateOpen(false)
+          await reloadGroups(); selectGroup(id); setSection('group-settings')
+          setCreateNote(wahaError ? t('ui.cgWahaFail', { err: wahaError }) : '')
+        }} />
+      )}
       {/* WAHA QR reconnect modal */}
       <AnimatePresence>
         {wahaQrOpen && (
@@ -3275,5 +3562,6 @@ export default function App() {
         )}
       </AnimatePresence>
     </div>
+    </GroupCtx.Provider>
   )
 }

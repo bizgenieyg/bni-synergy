@@ -99,7 +99,8 @@ function create(WAHA_SESSION) {
   // A guest gets NO automatic message until he ticked the consent box in the guest form (consent_at is set).
   // Having his phone number (from a letter, an import or typed by hand) is not consent. Every send to a guest
   // goes through sendToGuest / sendImageToGuest / broadcast / sendWithDelay, and all of them stop here.
-  const hasConsent = g => !!(g && g.consent_at);
+  // Imported history rows are never messaged, whatever else they carry.
+  const hasConsent = g => !!(g && g.consent_at && !g.imported);
   async function sendToGuest(guest, text) {
     if (!hasConsent(guest)) { const e = new Error('guest has not consented to WhatsApp messages'); e.code = 'NO_CONSENT'; throw e; }
     return sendMessage(guest.phone, text);

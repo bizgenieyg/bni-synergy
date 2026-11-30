@@ -195,7 +195,7 @@ function dropRetiredSettings(db) {
 }
 
 // Task 17d. Idempotent, runs on every start (ADD COLUMN only, no rebuild, so no backup is needed).
-//  groups: mail_names (names of the group in BNI Connect letters, comma separated), status (draft|active),
+//  groups: mail_names (names of the group in BNI Connect letters, comma separated), status (setup|active),
 //          test_mode (letters go to the test phone; only group 1, no UI), prefill_guest_form
 //  guests: consent_at / consent_version (the guest's own consent in the form), prefill_token (link letter -> form)
 //  mail_intake: reason (why a letter waits in the "needs review" queue)
@@ -205,14 +205,20 @@ function ensureMailGroupSchema(db) {
   const fresh = !hasColumn(db, 'groups', 'status');
   const add = (t, c, def) => { if (hasTable(db, t) && !hasColumn(db, t, c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); };
   add('groups', 'mail_names', "TEXT NOT NULL DEFAULT ''");
-  add('groups', 'status', "TEXT NOT NULL DEFAULT 'draft'");
+  add('groups', 'status', "TEXT NOT NULL DEFAULT 'setup'");
   add('groups', 'test_mode', 'INTEGER NOT NULL DEFAULT 0');
   add('groups', 'prefill_guest_form', 'INTEGER NOT NULL DEFAULT 0');
   add('guests', 'consent_at', 'TEXT');
   add('guests', 'consent_version', 'TEXT');
   add('guests', 'prefill_token', 'TEXT');
+  // Task 17f: imported guest history (never messaged), attendance from the import ('came' | 'no_show' | ''), member e-mail
+  add('guests', 'imported', 'INTEGER NOT NULL DEFAULT 0');
+  add('guests', 'attendance', "TEXT NOT NULL DEFAULT ''");
+  add('members', 'email', "TEXT NOT NULL DEFAULT ''");
   add('mail_intake', 'reason', "TEXT NOT NULL DEFAULT ''");
   if (hasTable(db, 'guests')) db.exec('CREATE INDEX IF NOT EXISTS idx_guests_prefill ON guests(prefill_token)');
+  // 17f renamed the status 'draft' to 'setup' (every start, idempotent)
+  if (hasTable(db, 'groups')) db.prepare("UPDATE groups SET status = 'setup' WHERE status = 'draft'").run();
   if (fresh) {
     db.prepare("UPDATE groups SET mail_names = name WHERE mail_names = ''").run();
     db.prepare("UPDATE groups SET status = 'active', test_mode = 1 WHERE id = ?").run(DEFAULT_GROUP_ID);

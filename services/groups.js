@@ -128,8 +128,17 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
   // time is '' when the group has not set one (the text then simply has no time).
   const meetingTime = groupId => { const g = getGroup(groupId); return (g && g.meeting_time) || ''; };
 
+  // The dictionary of positions (chair, treasurer, hospitality ...) is a standard BNI list, not group data:
+  // a new group gets the list from scripts/positions-he.json WITHOUT any assignments (no members yet).
+  function seedPositionDictionary(groupId) {
+    try {
+      const data = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'scripts', 'positions-he.json'), 'utf8'));
+      require('./groupsMigration').seedPositions(db, { positions: data.positions || [] }, { groupId, log: () => {} });
+    } catch (err) { log(`[Groups] positions dictionary not seeded for group ${groupId}: ${err.message}`); }
+  }
+
   // New empty group with defaults. Copies nothing from other groups.
-  function createGroup({ name, slug, wahaSession = null, language = 'he' }) {
+  function createGroup({ name, slug, wahaSession = null, language = 'he', timezone = 'Asia/Jerusalem' }) {
     const n = String(name || '').trim();
     const sl = String(slug || '').trim().toLowerCase();
     if (!n) return { error: 'name is required' };
@@ -137,11 +146,15 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
     if (getGroupBySlug(sl)) return { error: `slug "${sl}" is already taken` };
     const session = wahaSession || sl;
     if (!['ru', 'en', 'he'].includes(language)) return { error: 'language: ru, en or he' };
-    // A new group is a draft (no letters, no automatic messages) until the owner activates it; its name in
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(session)) return { error: 'waha_session: letters, digits, - and _' };
+    try { new Intl.DateTimeFormat('en-US', { timeZone: String(timezone) }); } catch { return { error: 'timezone: unknown IANA zone' }; }
+    // A new group is in "setup" (no letters, no automatic messages) until the owner activates it; its name in
     // letters starts as its own name; Hebrew groups prefill the guest form from the letter.
-    const r = db.prepare('INSERT INTO groups (name, slug, waha_session, default_language, created_at, mail_names, status, prefill_guest_form) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(n, sl, session, language, new Date().toISOString(), n, 'draft', language === 'he' ? 1 : 0);
-    return { group: getGroup(r.lastInsertRowid) };
+    const r = db.prepare('INSERT INTO groups (name, slug, waha_session, default_language, timezone, created_at, mail_names, status, prefill_guest_form) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(n, sl, session, language, String(timezone), new Date().toISOString(), n, 'setup', language === 'he' ? 1 : 0);
+    const id = Number(r.lastInsertRowid);
+    seedPositionDictionary(id);
+    return { group: getGroup(id) };
   }
 
   // ─── Positions ──────────────────────────────────────────────────────────────
@@ -192,9 +205,19 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
     return '';
   }
 
-  // draft -> active is the owner's decision (scripts/set-group-status.js); only active groups get letters and automatic messages.
+  // Hospitality head: member who is_head of a position with notify_unconfirmed in this group (active member with a phone).
+  function hasHospitalityHead(groupId) {
+    return !!db.prepare(`
+      SELECT 1 FROM member_positions mp
+      JOIN positions p ON p.id = mp.position_id
+      JOIN members m ON m.id = mp.member_id
+      WHERE p.group_id = ? AND m.group_id = ? AND p.notify_unconfirmed = 1 AND mp.is_head = 1 AND m.active = 1 AND TRIM(m.phone) != ''
+      LIMIT 1`).get(groupId, groupId);
+  }
+
+  // Raw status change. setup -> active goes through services/groupSetup.js (checklist); this one does not check.
   function setStatus(id, status) {
-    if (!['draft', 'active'].includes(status)) return { error: 'status: draft or active' };
+    if (!['setup', 'active'].includes(status)) return { error: 'status: setup or active' };
     if (!getGroup(id)) return { error: 'group not found' };
     db.prepare('UPDATE groups SET status = ? WHERE id = ?').run(status, id);
     return { group: getGroup(id) };
@@ -203,7 +226,7 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
   return {
     setStatus,
     getGroup, getGroupBySlug, listGroups, groupOfMember, updateGroup, createGroup, meetingTime, meetingDateFor, scheduleIsSet, publicGroup,
-    listPositions, memberPositionsMap, setMemberPositions, unconfirmedNotifyPhone,
+    listPositions, memberPositionsMap, setMemberPositions, unconfirmedNotifyPhone, hasHospitalityHead,
   };
 }
 

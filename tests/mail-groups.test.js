@@ -27,7 +27,7 @@ const mk = (name, slug, mail_names, status = 'active') => {
   return g.id;
 };
 const B = mk('Beta Group', 'beta', 'קבוצת בטא, Beta Group');
-const C = mk('Gamma Group', 'gamma', 'Gamma Group', 'draft');          // not activated
+const C = mk('Gamma Group', 'gamma', 'Gamma Group', 'setup');          // not activated
 const D1 = mk('Twin One', 'twin1', 'Twin Name');
 const D2 = mk('Twin Two', 'twin2', 'twin   name');                    // the same name after normalisation
 

@@ -149,21 +149,21 @@ function normalizePhone(phone) {
 function insertGuest({ name, phone, specialty, invitedBy, meetingDate, paid = 0, paidAt = null, email = '',
                        waEnabled = 1, source = '', needsReview = 0, guestType = 'guest',
                        groupId = DEFAULT_GROUP, invitedByMemberId = null, prefillToken = null,
-                       consentAt = null, consentVersion = null }) {
+                       consentAt = null, consentVersion = null, imported = 0, attendance = '' }) {
   const id        = randomUUID();
   const createdAt = new Date().toISOString();
   db.prepare(`
     INSERT INTO guests
       (id, name, firstName, lastName, phone, specialty, invitedBy, meetingDate, paid, paidAt, createdAt, wa_enabled, email,
-       source, needs_review, guest_type, group_id, invited_by_member_id, prefill_token, consent_at, consent_version)
-    VALUES (?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       source, needs_review, guest_type, group_id, invited_by_member_id, prefill_token, consent_at, consent_version, imported, attendance)
+    VALUES (?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     name.trim(), normalizePhone(phone),
     (specialty || '').trim(), (invitedBy || '').trim(),
     meetingDate, paid, paidAt, createdAt, waEnabled, (email || '').trim(),
     source, needsReview ? 1 : 0, guestType === 'sub' ? 'sub' : 'guest',
-    groupId, invitedByMemberId, prefillToken, consentAt, consentVersion,
+    groupId, invitedByMemberId, prefillToken, consentAt, consentVersion, imported ? 1 : 0, attendance || '',
   );
   return id;
 }
@@ -181,7 +181,7 @@ function getGuestByPrefillToken(token, groupId = null) {
 
 // The form overrides what the letter said: the guest checked and may have corrected his data.
 function updateGuestFromForm(id, { name, phone, specialty, email, invitedBy, invitedByMemberId }) {
-  db.prepare(`UPDATE guests SET name = ?, phone = ?, specialty = ?, email = ?, wa_enabled = 1,
+  db.prepare(`UPDATE guests SET name = ?, phone = ?, specialty = ?, email = ?, wa_enabled = 1, imported = 0,
     invitedBy = COALESCE(NULLIF(?, ''), invitedBy), invited_by_member_id = COALESCE(?, invited_by_member_id) WHERE id = ?`)
     .run(name.trim(), normalizePhone(phone), (specialty || '').trim(), (email || '').trim(), (invitedBy || '').trim(), invitedByMemberId ?? null, id);
 }

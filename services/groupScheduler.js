@@ -7,13 +7,14 @@
 // A job is placed relative to the group's meeting weekday:
 //   { name, offsetDays, time: 'HH:MM', run(group) }  -> due on weekday (meeting_weekday + offsetDays) % 7 at `time`.
 //   { name, daily: true, time, run(group) }          -> due every day at `time`.
-// Groups without a meeting weekday only get the daily jobs. Only ACTIVE groups (groups.status) run jobs.
+// Groups without a meeting weekday only get the daily jobs. Only ACTIVE groups (groups.status) run jobs; others are skipped with a log line.
 
 const { zonedParts } = require('./groups');
 
 function createGroupScheduler({ listGroups, jobs, now = () => new Date(), log = console.log, logError = console.error }) {
   const fired = new Set();   // `${group}|${job}|${local date}` already started
   const running = new Set(); // same keys while the job is still running
+  const skipLogged = new Set();
 
   const hhmm = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
 
@@ -42,7 +43,11 @@ function createGroupScheduler({ listGroups, jobs, now = () => new Date(), log = 
     let list;
     try { list = listGroups(); } catch (err) { logError(`[Cron] cannot list groups: ${err.message}`); return Promise.resolve(); }
     for (const group of list) {
-      if (group.status !== 'active') continue;   // draft groups get no automatic messages
+      if (group.status !== 'active') {            // groups in setup get no automatic actions (logged once a day)
+        const k = `${group.id}|${new Date(now()).toISOString().slice(0, 10)}`;
+        if (!skipLogged.has(k)) { skipLogged.add(k); log(`[Cron] group ${group.id} (${group.slug}) is in setup: jobs skipped`); }
+        continue;
+      }
       let parts;
       try { parts = zonedParts(now(), group.timezone); } catch (err) { logError(`[Cron] group ${group.id}: bad time zone: ${err.message}`); continue; }
       const day = `${parts.y}-${parts.m}-${parts.d}`;

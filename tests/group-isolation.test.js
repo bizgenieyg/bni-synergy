@@ -121,7 +121,10 @@ test('a fresh group starts empty: defaults only, nothing copied from group 1', (
   assert.equal(g.waha_session, 'third');
   assert.equal(dbm.getGroupSetting(g.id, 'voting_open'), '0');
   assert.equal(dbm.getGroupSetting(g.id, 'next_meeting_date'), null);
-  assert.equal(dbm.getActiveMembers(g.id).length + dbm.getAllGuests(g.id).length + groups.listPositions(g.id).length, 0);
+  assert.equal(dbm.getActiveMembers(g.id).length + dbm.getAllGuests(g.id).length, 0);
+  // the position dictionary is the standard BNI list (no assignments: nobody holds a position yet)
+  assert.ok(groups.listPositions(g.id).length >= 4);
+  assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM member_positions WHERE group_id = ?').get(g.id).c, 0);
   assert.ok(groups.createGroup({ name: 'x', slug: 'third' }).error);   // slug is unique
   assert.ok(groups.createGroup({ name: 'x', slug: 'Bad Slug!' }).error);
 });
@@ -165,7 +168,7 @@ test('data: guests, members, votes, presentations, stats, group value, positions
   assert.equal(dbm.db.prepare('SELECT group_id FROM member_socials WHERE member_id = ?').get(ma).group_id, A);
 
   groups.updateGroup(B, {});
-  dbm.db.prepare("INSERT INTO positions (group_id, code, name_he) VALUES (?, 'chair', 'x')").run(B);
+  dbm.db.prepare("INSERT OR IGNORE INTO positions (group_id, code, name_he) VALUES (?, 'chair', 'x')").run(B);
   assert.equal(groups.listPositions(A).filter(p => p.group_id === B).length, 0);
   assert.equal(groups.listPositions(B).length >= 1, true);
   const pa = groups.listPositions(A)[0];
@@ -196,7 +199,7 @@ test('scheduler: each group in its own time zone; a failing group does not stop 
     { id: 1, slug: 'a', timezone: 'Asia/Jerusalem', meeting_weekday: 1, status: 'active' },
     { id: 2, slug: 'b', timezone: 'America/New_York', meeting_weekday: 1, status: 'active' },
     { id: 3, slug: 'c', timezone: 'UTC', meeting_weekday: null, status: 'active' },
-    { id: 4, slug: 'd', timezone: 'UTC', meeting_weekday: null, status: 'draft' },   // a draft group never runs jobs
+    { id: 4, slug: 'd', timezone: 'UTC', meeting_weekday: null, status: 'setup' },   // a group in setup never runs jobs
   ];
   const ran = []; const errors = [];
   let now = new Date('2026-11-26T08:00:00Z'); // Thu 10:00 Jerusalem, Thu 03:00 New York, Thu 08:00 UTC
@@ -342,7 +345,7 @@ test('positions-he.json: real file format seeds positions and assignments, idemp
   }
   const log = [];
   const r1 = mig.seedPositionsFromFile(dbm.db, file, { groupId: g.id, log: m => log.push(m) });
-  assert.equal(r1.positions, data.positions.length);
+  assert.equal(r1.positions, 0);   // the dictionary was already seeded when the group was created
   assert.equal(r1.assigned, data.assignments.length);
   assert.equal(r1.unmatched.length, 0);
   const keys = groups.listPositions(g.id).map(p => p.code).sort();

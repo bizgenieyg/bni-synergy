@@ -1,19 +1,28 @@
 #!/usr/bin/env node
 'use strict';
 
-// Activates or deactivates a group:  node scripts/set-group-status.js <group id> active|draft
-// Only ACTIVE groups receive BNI Connect letters and automatic WhatsApp messages (reminders, voting, catalog, birthdays).
-// Activate a group only after its members, positions, guest history and WhatsApp session are in place and
-// a real letter of that group has been checked.
+// Activates or returns a group to setup:  node scripts/set-group-status.js <slug|id> active|setup
+// Activation checks the same conditions as the admin button (members, hospitality head, schedule,
+// letter name, WhatsApp session WORKING) and refuses with the list of what is missing.
+// Only ACTIVE groups run crons, take letters and send messages.
 
+require('dotenv').config();
 const groupsService = require('../services/groups');
+const groupSetup = require('../services/groupSetup');
+const wahaSession = require('../services/wahaSession');
 const dbm = require('../services/db');
 
-const [id, status] = process.argv.slice(2);
-if (!/^\d+$/.test(id || '') || !status) {
-  console.error('usage: node scripts/set-group-status.js <group id> active|draft');
+const [ref, status] = process.argv.slice(2);
+if (!ref || !['active', 'setup'].includes(status)) {
+  console.error('usage: node scripts/set-group-status.js <slug|id> active|setup');
   process.exit(2);
 }
-const r = groupsService.createGroups(dbm).setStatus(Number(id), status);
-if (r.error) { console.error('error: ' + r.error); process.exit(1); }
-console.log(`Group ${r.group.id} (${r.group.slug}) is now ${r.group.status}`);
+(async () => {
+  const groups = groupsService.createGroups(dbm);
+  const g = /^\d+$/.test(ref) ? groups.getGroup(Number(ref)) : groups.getGroupBySlug(ref);
+  if (!g) { console.error('error: group not found'); process.exit(1); }
+  const waha = wahaSession.createWahaClient({ url: process.env.WAHA_URL, apiKey: process.env.WAHA_API_KEY || '' });
+  const r = status === 'active' ? await groupSetup.activateGroup(dbm, groups, waha, g.id) : groupSetup.deactivateGroup(groups, g.id);
+  if (r.error) { console.error('error: ' + r.error); process.exit(1); }
+  console.log(`Group ${r.group.id} (${r.group.slug}) is now ${r.group.status}`);
+})();

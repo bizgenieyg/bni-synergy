@@ -20,7 +20,7 @@ const auth = require('../services/authGuard');
 const groups = createGroups(dbm, { log: () => {} });
 
 const A = 1;
-const B = groups.createGroup({ name: 'Hebrew Group', slug: 'hebrew' }).group.id;        // new group: he, prefill on, draft
+const B = groups.createGroup({ name: 'Hebrew Group', slug: 'hebrew' }).group.id;        // new group: he, prefill on, setup
 const inviterA = dbm.insertMember({ name: 'Inviter A', phone: '0501000001', groupId: A });
 const inviterB = dbm.insertMember({ name: 'Inviter B', phone: '0502000002', groupId: B });
 dbm.setGroupSetting(A, 'next_meeting_date', '30/11/26');
@@ -146,9 +146,9 @@ test('prefill: the form is filled from the letter only when the group setting is
   groups.updateGroup(B, { prefill_guest_form: 1 });
 });
 
-test('defaults: a new Hebrew group prefills the form and is a draft; group 1 does not prefill and is active', () => {
+test('defaults: a new Hebrew group prefills the form and is in setup; group 1 does not prefill and is active', () => {
   assert.equal(groups.getGroup(B).prefill_guest_form, 1);
-  assert.equal(groups.getGroup(B).status, 'draft');
+  assert.equal(groups.getGroup(B).status, 'setup');
   assert.equal(groups.getGroup(A).prefill_guest_form, 0);
   assert.equal(groups.getGroup(A).status, 'active');
   assert.equal(groups.getGroup(A).mail_names, groups.getGroup(A).name);       // filled by the migration from the current name

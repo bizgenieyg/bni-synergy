@@ -46,6 +46,7 @@ function computeVisitCounts(guests, normalize = require('./db').normalizePhone) 
   const rows = [];
 
   for (const g of guests) {
+    if (g.attendance === 'no_show') continue; // imported history: marked as not attended, not a visit
     const phone = normalize(g.phone);
     const t = parseMeetingDate(g.meetingDate);
     if (!/^972\d{9}$/.test(phone) || t === null) continue; // unrecognised phone / date: no counter
