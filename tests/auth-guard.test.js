@@ -188,7 +188,9 @@ test('server.js: no fallback password, guard registered before other /api routes
   assert.equal(serverSrc.includes('bni2024'), false);
   const guardAt = serverSrc.indexOf("app.use('/api', auth.guard)");
   assert.ok(guardAt > 0);
-  const firstRoute = serverSrc.search(/app\.(get|post|put|patch|delete)\(\s*'\/api\/(?!admin\/login|owner\/login)/);
+  const firstRoute = serverSrc.search(/app\.(get|post|put|patch|delete)\(\s*'\/api\/(?!admin\/login|owner\/login|auth\/)/);
   assert.ok(guardAt < firstRoute, 'guard must come before the first /api route');
-  assert.match(serverSrc, /if \(!process\.env\.ADMIN_PASSWORD\) \{[\s\S]*process\.exit\(1\)/);
+  // fail closed: no ADMIN_PASSWORD (unless the legacy login was switched off in the DB) and no PASSWORD_PEPPER = no start
+  assert.match(serverSrc, /if \(!process\.env\.ADMIN_PASSWORD && !legacyDisabled\(\)\) \{[\s\S]*process\.exit\(1\)/);
+  assert.match(serverSrc, /if \(!process\.env\.PASSWORD_PEPPER\) \{[\s\S]*process\.exit\(1\)/);
 });

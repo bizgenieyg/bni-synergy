@@ -442,25 +442,28 @@ function updateMember(id, { name, profession, profession_he, name_he, phone, bir
     active         ?? current.active,
     id,
   );
+  if (!(active ?? current.active)) db.prepare(`UPDATE members SET ${CLEAR_PW_SQL} WHERE id = ?`).run(id);
   return getMemberById(id);
 }
 
 function setMemberActive(id, active) {
   db.prepare('UPDATE members SET active = ? WHERE id = ?').run(active ? 1 : 0, id);
+  if (!active) db.prepare(`UPDATE members SET ${CLEAR_PW_SQL} WHERE id = ?`).run(id);
 }
 
 function updateMemberPhoto(id, filename) {
   db.prepare('UPDATE members SET photo = ? WHERE id = ?').run(filename, id);
 }
 
-function updateMemberProfile(id, { profession, phone, birthday }) {
+function updateMemberProfile(id, { profession, profession_he, phone, birthday }) {
   const current = getMemberById(id);
   if (!current) return null;
   requirePhone(phone ?? current.phone);
   db.prepare(
-    'UPDATE members SET profession = ?, phone = ?, birthday = ? WHERE id = ?'
+    'UPDATE members SET profession = ?, profession_he = ?, phone = ?, birthday = ? WHERE id = ?'
   ).run(
     (profession ?? current.profession).trim(),
+    (profession_he ?? current.profession_he ?? '').trim(),
     normalizePhone(phone ?? current.phone),
     (birthday   ?? current.birthday).trim(),
     id,
@@ -1021,8 +1024,27 @@ groupsMigration.dropRetiredSettings(db);
 groupsMigration.ensureMailGroupSchema(db);
 groupsMigration.seedPositionsFromFile(db, path.join(__dirname, '..', 'scripts', 'positions-he.json'));
 
+// Task 18: member passwords. The columns hold a scrypt hash and an HMAC lookup, never the password itself.
+// "next" is the slot of a password issued by "Forgot password?": it lives next to the old one until the first login with it.
+for (const [col, def] of [
+  ['password_hash', 'TEXT'], ['password_lookup', 'TEXT'], ['password_set_at', 'TEXT'], ['password_sent_at', 'TEXT'],
+  ['last_login_at', 'TEXT'], ['failed_attempts', 'INTEGER NOT NULL DEFAULT 0'], ['locked_until', 'TEXT'],
+  ['password_next_hash', 'TEXT'], ['password_next_lookup', 'TEXT'], ['password_next_at', 'TEXT'],
+]) { try { db.exec(`ALTER TABLE members ADD COLUMN ${col} ${def}`); } catch {} }
+db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS uq_members_pw_lookup      ON members(group_id, password_lookup)      WHERE password_lookup IS NOT NULL AND active = 1;
+  CREATE UNIQUE INDEX IF NOT EXISTS uq_members_pw_next_lookup ON members(group_id, password_next_lookup) WHERE password_next_lookup IS NOT NULL AND active = 1;
+  CREATE TABLE IF NOT EXISTS platform_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
+`);
+const getFlag = key => { const r = db.prepare('SELECT value FROM platform_flags WHERE key = ?').get(key); return r ? r.value : ''; };
+const setFlag = (key, value) => db.prepare('INSERT INTO platform_flags (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
+// A deactivated member loses the password (a re-activated one gets a new one): no stale secrets, no unique-index clashes.
+const SECRET_COLS = ['password_hash', 'password_lookup', 'password_next_hash', 'password_next_lookup'];
+const CLEAR_PW_SQL = "password_hash = NULL, password_lookup = NULL, password_set_at = NULL, password_sent_at = NULL, password_next_hash = NULL, password_next_lookup = NULL, password_next_at = NULL";
+
 module.exports = {
   DEFAULT_GROUP,
+  getFlag, setFlag, SECRET_COLS,
   migrationResult,
   db,
   // guests

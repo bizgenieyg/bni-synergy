@@ -47,7 +47,7 @@ test('start: fake WAHA and the server', async () => {
   const port = 39200 + Math.floor(Math.random() * 600);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, ['server.js'], { cwd: ROOT, stdio: 'ignore',
-    env: { ...process.env, PORT: String(port), ADMIN_PASSWORD: 'consent-pw', WAHA_URL: `http://127.0.0.1:${wahaPort}`, MAIL_INTAKE_SECRET: '' } });
+    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', ADMIN_PASSWORD: 'consent-pw', WAHA_URL: `http://127.0.0.1:${wahaPort}`, MAIL_INTAKE_SECRET: '' } });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/api/test')).ok) return; } catch {} await wait(250); }
   assert.fail('server did not start');
 });

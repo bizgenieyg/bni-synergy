@@ -2,9 +2,10 @@
 
 require('dotenv').config();
 
-// Fail closed: the admin API must never run without a password.
-if (!process.env.ADMIN_PASSWORD) {
-  console.error('FATAL: ADMIN_PASSWORD is not set. Set it in .env and restart (the server will not start without it).');
+// Fail closed: member passwords are hashed/looked up with this secret; without it nobody could sign in safely.
+// Do not change it after passwords were issued: every issued password would stop working.
+if (!process.env.PASSWORD_PEPPER) {
+  console.error('FATAL: PASSWORD_PEPPER is not set. Set it in .env (openssl rand -hex 32) and restart (the server will not start without it).');
   process.exit(1);
 }
 
@@ -256,11 +257,35 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+// Safety net: no API response ever carries a password hash or lookup, whatever row it was built from.
+const SECRET_KEYS = new Set(db.SECRET_COLS);
+const stripSecrets = v => {
+  if (Array.isArray(v)) return v.map(stripSecrets);
+  if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
+    const o = {};
+    for (const k of Object.keys(v)) if (!SECRET_KEYS.has(k)) o[k] = stripSecrets(v[k]);
+    return o;
+  }
+  return v;
+};
+app.use('/api', (req, res, next) => { const j = res.json.bind(res); res.json = body => j(stripSecrets(body)); next(); });
+
 // ─── Admin auth ───────────────────────────────────────────────────────────────
 
 const crypto = require('crypto');
 const OWNER_PASSWORD = process.env.OWNER_PASSWORD || '';
-const auth = authGuard.createAuth(process.env.ADMIN_PASSWORD, { ownerPassword: OWNER_PASSWORD, adminGroupId: db.DEFAULT_GROUP });
+// The old shared ADMIN_PASSWORD (a group-1 admin) works until scripts/disable-legacy-admin.js sets the flag in the DB.
+// After that the variable may be removed from .env: the server then starts without it.
+const legacyDisabled = () => db.getFlag('legacy_admin_disabled') === '1';
+// Fail closed: the staff API must never run without a way to sign in.
+if (!process.env.ADMIN_PASSWORD && !legacyDisabled()) {
+  console.error('FATAL: ADMIN_PASSWORD is not set. Set it in .env and restart (the server will not start without it).');
+  process.exit(1);
+}
+const mauth = require('./services/memberAuth').createMemberAuth(db, process.env.PASSWORD_PEPPER);
+const auth = authGuard.createAuth(process.env.ADMIN_PASSWORD || '', {
+  ownerPassword: OWNER_PASSWORD, adminGroupId: db.DEFAULT_GROUP, members: mauth, legacyEnabled: () => !legacyDisabled(), noLegacy: !process.env.ADMIN_PASSWORD,
+});
 if (OWNER_PASSWORD && !auth.ownerEnabled) console.error('[Owner] OWNER_PASSWORD equals ADMIN_PASSWORD: the owner panel stays OFF (use a different password)');
 else if (!OWNER_PASSWORD) console.log('[Owner] OWNER_PASSWORD is not set: the owner panel (/owner, /api/owner/*) is off');
 const adminAuth = auth.adminAuth;
@@ -279,6 +304,82 @@ app.post('/api/admin/login', (req, res) => {
     return res.status(401).json({ error: 'Неверный пароль' });
   }
   res.json({ token: auth.token });
+});
+
+// ─── Member login (task 18): a group + a personal password ────────────────────────────────────────────────
+// No account is named at login, so there is no per-account lockout. Instead: 10 failures / 15 min per IP (429), and when a
+// group collects more than 30 failures in 15 min every attempt on that group is delayed (5 s) and a warning is logged.
+// Failed attempts are logged with IP and group, never with the typed password.
+const GROUP_DELAY_MS = Number(process.env.LOGIN_GROUP_DELAY_MS ?? 5000);
+const memberIpLimiter = authGuard.createLoginLimiter({ max: 10, windowMs: 15 * 60 * 1000 });
+const memberGroupLimiter = authGuard.createLoginLimiter({ max: 31, windowMs: 15 * 60 * 1000 });
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+const loginGroup = body => {
+  const b = body || {};
+  const g = b.group_id !== undefined && /^\d+$/.test(String(b.group_id)) ? groups.getGroup(Number(b.group_id))
+          : (b.group !== undefined ? groups.getGroupBySlug(b.group) : null);
+  return g && g.status === 'active' ? g : null;
+};
+
+// WhatsApp password messages: batches of 10, 10-50 s between messages, 5-10 min between batches (PASSWORD_PAUSE_SCALE only shrinks them in tests)
+const PAUSE_SCALE = Number(process.env.PASSWORD_PAUSE_SCALE ?? 1);
+const scaled = ([a, b]) => [Math.round(a * PAUSE_SCALE), Math.round(b * PAUSE_SCALE)];
+const passwordMailer = require('./services/passwordMailer').createPasswordMailer({
+  dbm: db, groups, mauth, baseUrl: PUBLIC_BASE,
+  wa: gid => { const g = groups.getGroup(gid); return whatsapp.forSession(g && g.waha_session); },   // the group's own session, even while it is in setup
+  testPhone: () => process.env.MAIL_INTAKE_TEST_PHONE || '',
+  pauses: { message: scaled([10_000, 50_000]), batch: scaled([300_000, 600_000]) },
+});
+
+app.get('/api/auth/groups', (req, res) => {
+  res.json(groups.listGroups().filter(g => g.status === 'active').map(g => ({ id: g.id, slug: g.slug, name: g.name, default_language: g.default_language })));
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  const ip = authGuard.clientIp(req);
+  if (memberIpLimiter.isBlocked(ip)) {
+    res.set('Retry-After', String(memberIpLimiter.retryAfterSec(ip)));
+    return res.status(429).json({ error: 'too_many_attempts' });
+  }
+  const group = loginGroup(req.body);
+  const typed = (req.body || {}).password;
+  if (!group || typeof typed !== 'string' || !typed || typed.length > 100) {
+    memberIpLimiter.recordFailure(ip);
+    console.warn(`[Auth] failed login ip=${ip} group=${group ? group.id : '?'} (bad request)`);
+    return res.status(401).json({ error: 'invalid_credentials' });
+  }
+  const gkey = String(group.id);
+  if (memberGroupLimiter.isBlocked(gkey) && GROUP_DELAY_MS > 0) await sleepMs(GROUP_DELAY_MS);
+  const member = mauth.login(group.id, typed);
+  if (member) {
+    return res.json({ token: mauth.issueToken(member), role: mauth.roleOfMember(member), member: { id: member.id, name: member.name }, group: { id: group.id, name: group.name, default_language: group.default_language } });
+  }
+  if (group.id === auth.adminGroupId && auth.checkPassword(typed)) {     // the old shared password (group 1), until it is switched off
+    console.warn(`[Auth] legacy ADMIN_PASSWORD login ip=${ip} group=${group.id}`);
+    return res.json({ token: auth.token, role: 'admin', legacy: true, member: null, group: { id: group.id, name: group.name, default_language: group.default_language } });
+  }
+  memberIpLimiter.recordFailure(ip);
+  const wasBlocked = memberGroupLimiter.isBlocked(gkey);
+  memberGroupLimiter.recordFailure(gkey);
+  if (!wasBlocked && memberGroupLimiter.isBlocked(gkey)) console.warn(`[Auth] WARNING: more than 30 failed logins in 15 min on group ${group.id}: logins to this group are slowed down`);
+  console.warn(`[Auth] failed login ip=${ip} group=${group.id}`);
+  res.status(401).json({ error: 'invalid_credentials' });
+});
+
+// Who am I (any staff token): the page shows the role, hides what the role cannot do and the old-password banner.
+app.get('/api/auth/me', (req, res) => {
+  const id = auth.identify(req);
+  if (!id) return res.status(401).json({ error: 'Unauthorized' });
+  const m = id.memberId ? mauth.getMember(id.memberId) : null;
+  res.json({ role: id.role, legacy: !!id.legacy, member_id: id.memberId || null, group_id: id.groupId || null, name: m ? m.name : null, legacy_admin_enabled: auth.legacyOn() });
+});
+
+// "Forgot password?": the answer is always the same. Everything else (limits, WhatsApp state, who is a member) goes to the log.
+app.post('/api/auth/forgot', (req, res) => {
+  const ip = authGuard.clientIp(req);
+  const group = loginGroup(req.body);
+  if (group) passwordMailer.forgot(group.id, (req.body || {}).phone, ip).catch(err => console.error('[Passwords] forgot failed:', err.message));
+  res.json({ ok: true });
 });
 
 // ─── Owner panel (task 17g): its own password, token and login limiter. Off (404) without a usable OWNER_PASSWORD ──
@@ -312,7 +413,7 @@ app.use('/api', auth.guard);
 
 // Owner router: the group comes from the route (:id), not from the group middleware below.
 const { createOwnerRouter } = require('./services/ownerApi');
-app.use('/api/owner', createOwnerRouter({ db, groups, get waha() { return waha; } }));
+app.use('/api/owner', createOwnerRouter({ db, groups, passwords: passwordMailer, get waha() { return waha; } }));
 
 // Which group a request works on.
 //  - public: ?group=<slug>. An unknown group is an error (404), never silently replaced by group 1. A request with no
@@ -328,9 +429,10 @@ app.use('/api', (req, res, next) => {
   const role = auth.roleOf(req);
   const rawId = role ? (q.group_id ?? req.get('x-group-id')) : undefined;   // an explicit ?group_id= wins over the header
   const slug = q.group;
-  if (role === 'admin') {
-    if (rawId !== undefined && String(rawId) !== String(auth.adminGroupId)) return res.status(403).json({ error: 'forbidden: not your group' });
-    const own = groups.getGroup(auth.adminGroupId);
+  if (role === 'admin' || role === 'member') {
+    const gid = auth.identify(req).groupId;          // the group OF THE TOKEN, decided on the server
+    if (rawId !== undefined && String(rawId) !== String(gid)) return res.status(403).json({ error: 'forbidden: not your group' });
+    const own = groups.getGroup(gid);
     if (!own) return res.status(404).json({ error: 'group not found' });
     if (slug !== undefined && String(slug) !== own.slug) return res.status(403).json({ error: 'forbidden: not your group' });
     req.groupId = own.id;
@@ -379,6 +481,29 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+// A member (not an admin) SEES everything of his group but CHANGES only his own card: profile (profession, birthday),
+// socials and photo. Every other write is a 403. WhatsApp pairing (QR, code, restart) is closed to him; he sees only the status.
+const OWN_CARD = [
+  ['PATCH', /^\/api\/members\/(\d+)\/profile$/],
+  ['PUT',   /^\/api\/members\/(\d+)\/socials$/],
+  ['POST',  /^\/api\/members\/(\d+)\/photo$/],
+];
+app.use('/api', (req, res, next) => {
+  const id = auth.identify(req);
+  if (!id || id.role !== 'member') return next();
+  const p = authGuard.normalizePath('/api' + req.path);
+  if (/^\/api\/waha(\/|$)/.test(p) && !(req.method === 'GET' && p === '/api/waha/status')) return res.status(403).json({ error: 'forbidden' });
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  const own = OWN_CARD.find(([m, re]) => m === req.method && re.test(p));
+  if (!own || Number(own[1].exec(p)[1]) !== id.memberId) return res.status(403).json({ error: 'forbidden: read-only access' });
+  if (req.method === 'PATCH') {                       // the phone and the activity are not his to change
+    const b = req.body || {};
+    const me = mauth.getMember(id.memberId);
+    if ('active' in b || ('phone' in b && db.normalizePhone(b.phone || '') !== me.phone)) return res.status(403).json({ error: 'forbidden: not editable by a member' });
+  }
+  next();
+});
+
 // ─── HTML pages ───────────────────────────────────────────────────────────────
 
 app.get('/guest', (req, res) => {
@@ -401,6 +526,10 @@ app.get('/guest', (req, res) => {
     `window.__GROUP__=${JSON.stringify({ slug: pub.slug, name: pub.name, waze_url: pub.waze_url, payment_url: pub.payment_url, payment_amount: pub.payment_amount, default_language: pub.default_language }).replace(/</g, '\\u003c')};\n`);
   res.type('html').send(injected);
 });
+// Sign in / forgot password (task 18). Old links to /admin without a session end up here (the admin page redirects).
+const LOGIN_PAGE = (req, res) => res.set('X-Robots-Tag', 'noindex, nofollow').sendFile(path.join(__dirname, 'public', 'login.html'));
+app.get('/login', LOGIN_PAGE);
+app.get('/forgot', LOGIN_PAGE);
 app.get('/admin',           (req, res) => {
   // Serve React SPA if built, otherwise fall back to admin.html
   const spa = path.join(__dirname, 'public', 'dist', 'index.html');
@@ -887,6 +1016,12 @@ app.put('/api/members/:id/socials', (req, res) => {
   db.setMemberSocials(member.id, socials.filter(s => s.platform && s.url));
   res.json({ success: true });
 });
+
+// ─── Member passwords (task 18): rollout and re-issue. Admin of the group (own group) or the owner (X-Group-Id) ───
+const passwordReply = (res, out) => (out.error ? res.status(out.code || 400).json({ error: out.error, status: out.status }) : res.json(out));
+app.post('/api/passwords/send', async (req, res) => passwordReply(res, await passwordMailer.start(req.groupId)));
+app.get('/api/passwords/status', (req, res) => res.json(passwordMailer.status(req.groupId)));
+app.post('/api/members/:id/password/send', async (req, res) => passwordReply(res, await passwordMailer.sendNew(req.groupId, Number(req.params.id))));
 
 app.get('/api/guests/active-count', (req, res) => {
   const next  = meetingDateFor(req.groupId);

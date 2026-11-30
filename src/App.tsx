@@ -6,7 +6,7 @@ import {
   Plus, Trash2, Edit2, Check, X, Search, Download, Send, Phone,
   RefreshCw, MessageCircle, UserCheck, Loader2, TrendingUp,
   DollarSign, Handshake, Trophy, CheckCircle2, Presentation,
-  Instagram, Linkedin, Facebook, Globe, Upload, Camera, MessageSquare, Calendar, Menu, Settings, Mail
+  Instagram, Linkedin, Facebook, Globe, Upload, Camera, MessageSquare, Calendar, Menu, Settings, Mail, KeyRound
 } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
 import confetti from 'canvas-confetti'
@@ -51,6 +51,9 @@ interface Member {
   birthday: string
   active: number
   photo?: string
+  password_set_at?: string | null
+  password_sent_at?: string | null
+  last_login_at?: string | null
 }
 
 interface PositionDef { id: number; code: string; name_he: string; name_ru: string; name_en: string; grants_admin: number; notify_unconfirmed: number }
@@ -273,6 +276,13 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
   )
 }
 
+// Who is signed in (task 18): a member sees everything of his group but changes only his own card, so every
+// editing control is hidden for him (the server refuses the writes anyway).
+interface Me { role: 'owner' | 'admin' | 'member'; legacy: boolean; member_id: number | null; group_id: number | null; name: string | null }
+const MeCtx = createContext<{ me: Me | null; profileSignal: number; openProfile: () => void }>({ me: null, profileSignal: 0, openProfile: () => {} })
+const useMe = () => useContext(MeCtx).me
+const useRO = () => useContext(MeCtx).me?.role === 'member'
+
 // ─── Sidebar ────────────────────────────────────────────────────────────────
 
 // ─── Language Switcher ───────────────────────────────────────────────────────
@@ -322,6 +332,8 @@ function Sidebar({ section, collapsed, onNav, onCollapse, onLogout, wahaOk, onWa
   const isRtl = i18n.language === 'he'
   const groupName = useGroupName()
   const owner = useGroups().owner
+  const ro = useRO()
+  const mectx = useContext(MeCtx)
 
   const NAV: { id: Section; label: string; icon: React.ReactNode }[] = [
     { id: 'dashboard',     label: 'Dashboard',              icon: <LayoutDashboard size={18} /> },
@@ -353,6 +365,14 @@ function Sidebar({ section, collapsed, onNav, onCollapse, onLogout, wahaOk, onWa
         </button>
       </div>
       <nav className="flex-1 py-3 overflow-y-auto overflow-x-hidden">
+        {ro && mectx.me?.member_id && (
+          <button onClick={mectx.openProfile} title={collapsed ? t('ui.myProfile') : undefined}
+            className="mx-3 mb-3 flex items-center gap-2 px-3 py-2.5 rounded-xl text-white text-sm font-semibold"
+            style={{ background: RED, width: collapsed ? 'auto' : 'calc(100% - 1.5rem)' }}>
+            <UserCheck size={16} className="flex-shrink-0" />
+            {!collapsed && <span className="whitespace-nowrap">{t('ui.myProfile')}</span>}
+          </button>
+        )}
         {NAV.map(item => (
           <button key={item.id} onClick={() => onNav(item.id)} title={collapsed ? item.label : undefined}
             className={cn('w-full flex items-center gap-3 px-4 py-2.5 text-sm font-medium transition-all',
@@ -368,7 +388,7 @@ function Sidebar({ section, collapsed, onNav, onCollapse, onLogout, wahaOk, onWa
       <div className="flex-shrink-0 p-3 border-t border-white/10 space-y-1">
         {/* WAHA status indicator */}
         {wahaOk !== null && wahaOk !== undefined && (
-          <button onClick={onWaha} title="WhatsApp"
+          <button onClick={ro ? undefined : onWaha} title="WhatsApp"
             className={cn('w-full flex items-center px-3 py-2 rounded-lg hover:bg-white/5', collapsed ? 'justify-center' : 'gap-2')}>
             <span className={cn('w-2 h-2 rounded-full flex-shrink-0', wahaOk ? 'bg-green-400' : 'bg-red-500 animate-pulse')} />
             {!collapsed && (
@@ -378,6 +398,7 @@ function Sidebar({ section, collapsed, onNav, onCollapse, onLogout, wahaOk, onWa
             )}
           </button>
         )}
+        {!collapsed && mectx.me?.name && <p className="px-3 text-[11px] text-white/40 truncate">{t('ui.signedInAs', { name: mectx.me.name })}</p>}
         <div className={cn('flex items-center py-2 min-w-0', collapsed ? 'justify-center px-0' : 'justify-center px-1')}>
           <LangSwitcher collapsed={collapsed} />
         </div>
@@ -527,8 +548,8 @@ function DatePickerInput({ value, onChange, placeholder = 'DD/MM/YY' }:
 
 // ─── Member Edit Modal ───────────────────────────────────────────────────────
 
-function MemberModal({ member, positions, assigned, onClose, onSaved }:
-  { member: Member | null; positions: PositionDef[]; assigned: PositionAssignment[]; onClose: () => void; onSaved: (m: Member) => void }) {
+function MemberModal({ member, positions, assigned, onClose, onSaved, self = false }:
+  { member: Member | null; positions: PositionDef[]; assigned: PositionAssignment[]; onClose: () => void; onSaved: (m: Member) => void; self?: boolean }) {
   const { t, i18n } = useTranslation()
   const [selPos, setSelPos] = useState<Record<number, { on: boolean; head: boolean }>>(() =>
     Object.fromEntries(assigned.map(a => [a.position_id, { on: true, head: !!a.is_head }])))
@@ -577,7 +598,10 @@ function MemberModal({ member, positions, assigned, onClose, onSaved }:
     setSaving(true)
     try {
       let savedMember: Member
-      if (isNew) {
+      if (self) {   // a member changes only profession, birthday, socials and photo of his own card
+        await api(`/api/members/${member!.id}/profile`, { method: 'PATCH', body: JSON.stringify({ profession: form.profession, profession_he: form.profession_he, birthday: form.birthday }) })
+        savedMember = { ...member!, ...form, name: member!.name, name_he: member!.name_he, phone: member!.phone, active: member!.active }
+      } else if (isNew) {
         const r = await api('/api/members', { method: 'POST', body: JSON.stringify(form) })
         const { id } = await r.json()
         savedMember = { id, ...form }
@@ -605,7 +629,7 @@ function MemberModal({ member, positions, assigned, onClose, onSaved }:
         body: JSON.stringify({ socials }),
       })
 
-      if (positions.length) {
+      if (positions.length && !self) {
         await api(`/api/members/${savedMember.id}/positions`, {
           method: 'PUT',
           body: JSON.stringify({ positions: Object.entries(selPos).filter(([, v]) => v.on).map(([id, v]) => ({ position_id: Number(id), is_head: v.head ? 1 : 0 })) }),
@@ -633,6 +657,7 @@ function MemberModal({ member, positions, assigned, onClose, onSaved }:
         <input value={form[key] as string}
           onChange={e => setForm(f => ({ ...f, [key]: e.target.value }))}
           placeholder={placeholder}
+          disabled={self && (key === 'name' || key === 'phone')}
           {...(key === 'phone' || key === 'birthday' ? { dir: 'ltr' as const } : {})}
           className={cn('w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-red-400', (key === 'phone' || key === 'birthday') && LTR_INPUT)} />
       )}
@@ -684,6 +709,7 @@ function MemberModal({ member, positions, assigned, onClose, onSaved }:
                 value={form.name_he}
                 onChange={e => setForm(f => ({ ...f, name_he: e.target.value }))}
                 placeholder="שם בעברית..."
+                disabled={self}
                 dir="rtl"
                 className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-red-400"
               />
@@ -700,10 +726,10 @@ function MemberModal({ member, positions, assigned, onClose, onSaved }:
             </div>
             {field('phone', t('memberModal.phoneLabel'), t('memberModal.phonePlaceholder'))}
             {field('birthday', t('memberModal.birthdayLabel'), t('memberModal.birthdayPlaceholder'))}
-            <div className="col-span-2">{field('active', t('memberModal.statusLabel'))}</div>
+            {!self && <div className="col-span-2">{field('active', t('memberModal.statusLabel'))}</div>}
           </div>
 
-          {positions.length > 0 && (
+          {positions.length > 0 && !self && (
             <div className="border-t border-gray-100 pt-4 mb-5">
               <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">{t('ui.positions')}</p>
               <div className="space-y-2">
@@ -794,6 +820,12 @@ function MemberModal({ member, positions, assigned, onClose, onSaved }:
               {t('common.cancel')}
             </button>
           </div>
+          {self && (
+            <button onClick={() => { localStorage.removeItem(TOKEN_KEY); window.location.replace('/login') }}
+              className="mt-3 w-full text-xs text-gray-400 hover:text-gray-600 flex items-center justify-center gap-1.5">
+              <LogOut size={13} /> {t('nav.logout')}
+            </button>
+          )}
         </div>
       </motion.div>
     </motion.div>
@@ -894,6 +926,7 @@ function InviteModal({ members, defaultMember, nextMeeting, onClose }:
 // ─── Birthday mini-card (used in dashboard + members) ───────────────────────
 
 function BirthdayRow({ member }: { member: Member & { daysUntil: number } }) {
+  const ro = useRO()
   const { t } = useTranslation()
   const groupName = useGroupName()
   const [sending, setSending] = useState(false)
@@ -920,10 +953,10 @@ function BirthdayRow({ member }: { member: Member & { daysUntil: number } }) {
           <MessageCircle size={14} />
         </a>
       )}
-      <button onClick={wish} disabled={sending || sent || !phone}
+      {!ro && <button onClick={wish} disabled={sending || sent || !phone}
         className="p-1.5 rounded-lg bg-gray-100 text-gray-500 hover:bg-amber-50 hover:text-amber-600 disabled:opacity-40 flex-shrink-0" title="Auto-send">
         {sent ? <Check size={14} className="text-green-500" /> : sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-      </button>
+      </button>}
     </div>
   )
 }
@@ -953,6 +986,7 @@ function Dashboard({ onInvite, onNavigate, nextMeeting, onNextMeetingChange }: {
   nextMeeting: string
   onNextMeetingChange: (date: string) => void
 }) {
+  const useRO_dash = useRO()
   const { t } = useTranslation()
   const [stats, setStats] = useState<GuestStat[]>([])
   const [votingStatus, setVotingStatus] = useState<VotingStatus | null>(null)
@@ -1033,11 +1067,11 @@ function Dashboard({ onInvite, onNavigate, nextMeeting, onNextMeetingChange }: {
     <div className="space-y-5">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
-        <button onClick={onInvite}
+        {!useRO_dash && <button onClick={onInvite}
           className="px-4 py-2 rounded-xl text-white text-sm font-semibold flex items-center gap-2"
           style={{ background: RED }}>
           <Plus size={15} /> {t('dashboard.inviteGuest')}
-        </button>
+        </button>}
       </div>
 
       {/* Next Meeting Management */}
@@ -1053,22 +1087,22 @@ function Dashboard({ onInvite, onNavigate, nextMeeting, onNextMeetingChange }: {
         ) : (
           <>
             <div className="flex items-center gap-0.5 border border-gray-200 rounded-xl overflow-hidden">
-              <button onClick={() => nextMeeting && saveMeeting(shiftDDMM(nextMeeting, -7))}
+              {!useRO_dash && <button onClick={() => nextMeeting && saveMeeting(shiftDDMM(nextMeeting, -7))}
                 disabled={savingMeeting || !nextMeeting}
                 className="px-2 py-1.5 hover:bg-gray-50 text-gray-500 disabled:opacity-30 transition-colors">
                 <NavChevron dir="prev" size={16} />
-              </button>
+              </button>}
               <span className="text-sm font-bold text-gray-900 min-w-[56px] text-center px-1">
                 {nextMeeting ? nextMeeting.split('/').slice(0,2).join('/') : '—'}
               </span>
-              <button onClick={() => nextMeeting && saveMeeting(shiftDDMM(nextMeeting, 7))}
+              {!useRO_dash && <button onClick={() => nextMeeting && saveMeeting(shiftDDMM(nextMeeting, 7))}
                 disabled={savingMeeting || !nextMeeting}
                 className="px-2 py-1.5 hover:bg-gray-50 text-gray-500 disabled:opacity-30 transition-colors">
                 <NavChevron dir="next" size={16} />
-              </button>
+              </button>}
             </div>
-            <button onClick={() => onNavigate('group-settings')}
-              className="text-xs text-red-500 hover:underline">{t('ui.setMeetingDay')}</button>
+            {!useRO_dash && <button onClick={() => onNavigate('group-settings')}
+              className="text-xs text-red-500 hover:underline">{t('ui.setMeetingDay')}</button>}
           </>
         )}
         {savingMeeting && <Loader2 size={14} className="animate-spin text-gray-400" />}
@@ -1157,7 +1191,7 @@ function Dashboard({ onInvite, onNavigate, nextMeeting, onNextMeetingChange }: {
               {votingStatus.open ? t('dashboard.open') : t('dashboard.closed')} · {votingStatus.voteCount}/{votingStatus.expected}
             </div>
           )}
-          <div className="ml-auto flex gap-2">
+          {!useRO_dash && <div className="ml-auto flex gap-2">
             {!votingStatus?.open
               ? <button onClick={openVoting} disabled={loading}
                   className="px-4 py-2 rounded-xl text-white text-sm font-medium disabled:opacity-50"
@@ -1169,7 +1203,7 @@ function Dashboard({ onInvite, onNavigate, nextMeeting, onNextMeetingChange }: {
                   {loading ? <Loader2 size={14} className="animate-spin" /> : t('dashboard.closeVoting')}
                 </button>
             }
-          </div>
+          </div>}
         </div>
         {results.length > 0 && (
           <div className="mt-4 flex gap-3 flex-wrap">
@@ -1191,6 +1225,7 @@ function Dashboard({ onInvite, onNavigate, nextMeeting, onNextMeetingChange }: {
 // ─── Guests Section ──────────────────────────────────────────────────────────
 
 function GuestsSection() {
+  const ro = useRO()
   const { t } = useTranslation()
   const [meetings, setMeetings] = useState<string[]>([])
   const [selectedDate, setSelectedDate] = useState('')
@@ -1300,7 +1335,11 @@ function GuestsSection() {
     return <span className="text-xs text-gray-400 whitespace-nowrap">⏳ {t('ui.confirmedNo')}</span>
   }
 
-  const waButton = (g: Guest, extra: string) => (
+  const waButton = (g: Guest, extra: string) => ro ? (
+    <span className={cn('px-2 py-1 rounded-full text-xs font-medium', extra, g.wa_enabled ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500')}>
+      {g.wa_enabled ? t('guests.waOn') : t('guests.waOff')}
+    </span>
+  ) : (
     <button onClick={() => toggleWa(g.id)}
       className={cn('px-2 py-1 rounded-full text-xs font-medium', extra, g.wa_enabled ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500')}>
       {g.wa_enabled ? t('guests.waOn') : t('guests.waOff')}
@@ -1309,10 +1348,11 @@ function GuestsSection() {
 
   const payCell = (g: Guest, extra: string) => g.paid
     ? <span className="flex items-center gap-1 text-green-600 text-xs font-medium"><CheckCircle2 size={13} /> {t('guests.paidLabel')}</span>
+    : ro ? <span className="text-xs text-gray-300">—</span>
     : <button onClick={() => markPaid(g.id)} title={t('guests.markPaid')}
         className={cn('text-xs rounded-lg bg-red-50 text-red-600 hover:bg-red-100 font-medium', extra)} style={{ padding: '4px 8px' }}>₪</button>
 
-  const specialtyCell = (g: Guest) => editingSpecialty === g.id ? (
+  const specialtyCell = (g: Guest) => ro ? <span>{g.specialty || <span className="text-gray-300 italic">—</span>}</span> : editingSpecialty === g.id ? (
     <div className="flex items-center gap-1">
       <input
         autoFocus
@@ -1410,16 +1450,16 @@ function GuestsSection() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <h1 className="text-2xl font-bold text-gray-900">{t('guests.title')}</h1>
         <div className="flex flex-wrap gap-2">
-          <button onClick={sendConfirmations} disabled={sendingConfirmations || !selectedDate || searchMode}
+          {!ro && <button onClick={sendConfirmations} disabled={sendingConfirmations || !selectedDate || searchMode}
             className="text-xs px-3 py-2 rounded-xl border border-blue-200 bg-white text-blue-600 hover:border-blue-300 flex items-center gap-1.5 disabled:opacity-50">
             {sendingConfirmations ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
             {t('ui.sendConfirmations')}
-          </button>
-          <button onClick={sendCatalog} disabled={sendingCatalog || !selectedDate || searchMode}
+          </button>}
+          {!ro && <button onClick={sendCatalog} disabled={sendingCatalog || !selectedDate || searchMode}
             className="text-xs px-3 py-2 rounded-xl border border-green-200 bg-white text-green-600 hover:border-green-300 flex items-center gap-1.5 disabled:opacity-50">
             {sendingCatalog ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
             {t('guests.sendCatalog')}
-          </button>
+          </button>}
           <button onClick={() => downloadFile('/api/pdf/list', 'guest-list.pdf')} className="text-xs px-3 py-2 rounded-xl border border-gray-200 bg-white text-gray-600 hover:border-gray-300 flex items-center gap-1.5">
             <Download size={13} /> {t('guests.exportPdfList')}
           </button>
@@ -1541,10 +1581,10 @@ function GuestsSection() {
                   {waButton(g, 'min-h-[44px] px-4')}
                   {confirmBadge(g)}
                   {payCell(g, 'min-h-[44px] min-w-[44px]')}
-                  <button onClick={() => setDeleteConfirm(g)} title={t('ui.deleteGuest')}
+                  {!ro && <button onClick={() => setDeleteConfirm(g)} title={t('ui.deleteGuest')}
                     className="ml-auto min-h-[44px] min-w-[44px] flex items-center justify-center text-gray-300 hover:text-red-500">
                     <Trash2 size={16} />
-                  </button>
+                  </button>}
                 </div>
                 {searchMode && <div className="text-xs text-gray-400">{t('ui.meetingLabel')}: {g.meetingDate}</div>}
               </div>
@@ -1586,10 +1626,10 @@ function GuestsSection() {
                   {!searchMode && <td className="px-4 py-3 text-gray-500 hidden lg:table-cell">{g.email}</td>}
                   {searchMode && <td className="px-4 py-3 text-gray-500" style={{ whiteSpace: 'nowrap' }}>{g.meetingDate}</td>}
                   <td className="px-4 py-3">
-                    <button onClick={() => setDeleteConfirm(g)} title={t('ui.deleteGuest')}
+                    {!ro && <button onClick={() => setDeleteConfirm(g)} title={t('ui.deleteGuest')}
                       className="text-gray-300 hover:text-red-500 transition-colors">
                       <Trash2 size={14} />
-                    </button>
+                    </button>}
                   </td>
                 </tr>
               ))}
@@ -1603,7 +1643,74 @@ function GuestsSection() {
 
 // ─── Members Section ─────────────────────────────────────────────────────────
 
+const fmtDay = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? '—' : d.toLocaleDateString('ru-RU', { timeZone: 'Asia/Jerusalem' }) }
+
+interface PwStatus {
+  members: number; with_password: number; logged_in: number; pending: number
+  job: { state: string; total: number; sent: number; failed: number; done: number; batch: number; batches: number; waiting: string | null; next_at: string | null; errors: { member_id: number; error: string }[]; reason: string | null } | null
+  warnings: { at: string; reason: string }[]
+}
+
+// Passwords for the members of the group (task 18): rollout to everybody who has none yet, progress, warnings.
+// Used by the group admin (/admin) and by the owner (card of a group).
+function PasswordsPanel({ onDone }: { onDone?: () => void }) {
+  const { t } = useTranslation()
+  const ro = useRO()
+  const [st, setSt] = useState<PwStatus | null>(null)
+  const [err, setErr] = useState('')
+  const wasRunning = useRef(false)
+  const load = useCallback(async () => {
+    const r = await api('/api/passwords/status')
+    if (r.ok) setSt(await r.json())
+  }, [])
+  useEffect(() => { if (!ro) load() }, [ro, load])
+  const running = st?.job?.state === 'running'
+  useEffect(() => {
+    if (running) wasRunning.current = true
+    else if (wasRunning.current) { wasRunning.current = false; onDone?.() }
+    if (!running) return
+    const id = setInterval(load, 3000)
+    return () => clearInterval(id)
+  }, [running, load, onDone])
+  const start = async () => {
+    setErr('')
+    const r = await api('/api/passwords/send', { method: 'POST' })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) setErr(d.error === 'whatsapp_not_working' ? t('members.pwNoWhatsapp', { status: d.status || '' }) : (d.error || `HTTP ${r.status}`))
+    load()
+  }
+  if (ro || !st) return null
+  const job = st.job
+  const wait = job?.next_at ? Math.max(0, Math.round((new Date(job.next_at).getTime() - Date.now()) / 1000)) : 0
+  return (
+    <div className="bg-white rounded-2xl p-4 shadow-sm space-y-2">
+      <div className="flex items-center gap-3 flex-wrap">
+        <KeyRound size={16} className="text-gray-400" />
+        <span className="text-sm text-gray-700">{t('members.pwSummary', { sent: st.with_password, total: st.members, logged: st.logged_in })}</span>
+        <button onClick={start} disabled={running || st.pending === 0}
+          className="ml-auto text-xs px-4 py-2 rounded-xl text-white font-medium disabled:opacity-40" style={{ background: RED }}>
+          {t('members.sendPasswords')}{st.pending > 0 ? ` (${st.pending})` : ''}
+        </button>
+      </div>
+      {job && (running || job.state !== 'idle') && (
+        <p className="text-xs text-gray-500">
+          {running ? t('members.pwProgress', { done: job.done, total: job.total, batch: job.batch, batches: job.batches }) : t('members.pwFinished', { sent: job.sent, failed: job.failed })}
+          {running && job.waiting && ` — ${t(job.waiting === 'batch' ? 'members.pwWaitBatch' : 'members.pwWaitMessage', { sec: wait })}`}
+          {job.state === 'aborted' && <span className="text-red-600"> — {t('members.pwAborted')}{job.reason ? `: ${job.reason}` : ''}</span>}
+        </p>
+      )}
+      {err && <p className="text-xs text-red-600">{err}</p>}
+      {st.warnings.map((w, i) => <p key={i} className="text-xs text-amber-700">⚠️ {w.reason}</p>)}
+    </div>
+  )
+}
+
 function MembersSection() {
+  const ro = useRO()
+  const mectx = useContext(MeCtx)
+  const [onlyNeverLoggedIn, setOnlyNeverLoggedIn] = useState(false)
+  const [pwBusy, setPwBusy] = useState<number | null>(null)
+  const [pwMsg, setPwMsg] = useState('')
   const { t, i18n } = useTranslation()
   const [positionDefs, setPositionDefs] = useState<PositionDef[]>([])
   const [assignments, setAssignments] = useState<Record<number, PositionAssignment[]>>({})
@@ -1693,7 +1800,27 @@ function MembersSection() {
     load()
   }
 
+  // "My profile" in the sidebar: open the member's own card once the list is loaded
+  const lastSignal = useRef(0)
+  useEffect(() => {
+    if (!ro || mectx.profileSignal === lastSignal.current || loading) return
+    lastSignal.current = mectx.profileSignal
+    const mine = members.find(x => x.id === mectx.me?.member_id)
+    if (mine) setEditingMember(mine)
+  }, [ro, mectx.profileSignal, mectx.me, members, loading])
+
+  const sendNewPassword = async (m: Member) => {
+    if (!window.confirm(t('members.sendNewPasswordConfirm', { name: m.name }))) return
+    setPwBusy(m.id); setPwMsg('')
+    const r = await api(`/api/members/${m.id}/password/send`, { method: 'POST' })
+    const d = await r.json().catch(() => ({}))
+    setPwMsg(r.ok ? t('members.passwordSentTo', { name: m.name }) : d.error === 'whatsapp_not_working' ? t('members.pwNoWhatsapp', { status: d.status || '' }) : (d.error || `HTTP ${r.status}`))
+    setPwBusy(null)
+    if (r.ok) load()
+  }
+
   const displayed = members
+    .filter(m => !onlyNeverLoggedIn || (m.active && !m.last_login_at))
     .filter(m => showInactive || m.active)
     .filter(m => `${m.name} ${m.profession}`.toLowerCase().includes(search.toLowerCase()))
 
@@ -1717,10 +1844,10 @@ function MembersSection() {
         <h1 className="text-2xl font-bold text-gray-900">{t('members.title')}</h1>
         <div className="flex gap-2">
           {!reordering && <>
-            <button onClick={enterReorder}
+            {!ro && <button onClick={enterReorder}
               className="text-xs px-3 py-2 rounded-xl border border-gray-200 bg-white text-gray-600 hover:border-gray-300 flex items-center gap-1.5">
               ⠿ {t('ui.reorder')}
-            </button>
+            </button>}
             <a href="/members-catalog" target="_blank"
               className="text-xs px-3 py-2 rounded-xl border border-gray-200 bg-white text-gray-600 hover:border-gray-300 flex items-center gap-1.5">
               🌐 {t('ui.catalog')}
@@ -1729,10 +1856,10 @@ function MembersSection() {
               className="text-xs px-3 py-2 rounded-xl border border-gray-200 bg-white text-gray-600 hover:border-gray-300 flex items-center gap-1.5">
               <Download size={13} />
             </button>
-            <button onClick={() => setEditingMember(null)}
+            {!ro && <button onClick={() => setEditingMember(null)}
               className="text-xs px-4 py-2 rounded-xl text-white flex items-center gap-1.5" style={{ background: RED }}>
               <Plus size={14} /> {t('members.addMember')}
-            </button>
+            </button>}
           </>}
           {reordering && <>
             <button onClick={exitReorder}
@@ -1771,6 +1898,8 @@ function MembersSection() {
         </div>
       ) : (
         <>
+      {!ro && <PasswordsPanel onDone={load} />}
+      {pwMsg && <p className="text-sm text-gray-600">{pwMsg}</p>}
       <div className="flex gap-3 items-center">
         <div className="relative flex-1">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -1781,6 +1910,12 @@ function MembersSection() {
           <input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} className="rounded" />
           {t('members.showInactive')}
         </label>
+        {!ro && (
+          <label className="flex items-center gap-2 text-sm text-gray-500 cursor-pointer whitespace-nowrap">
+            <input type="checkbox" checked={onlyNeverLoggedIn} onChange={e => setOnlyNeverLoggedIn(e.target.checked)} className="rounded" />
+            {t('members.filterNeverLoggedIn')}
+          </label>
+        )}
       </div>
 
       {loading ? (
@@ -1797,6 +1932,8 @@ function MembersSection() {
                 <th className="px-4 py-3 font-medium hidden xl:table-cell">{t('members.colBirthday')}</th>
                 <th className="px-4 py-3 font-medium hidden lg:table-cell">{t('ui.positions')}</th>
                 <th className="px-4 py-3 font-medium">{t('members.colSocials')}</th>
+                {!ro && <th className="px-4 py-3 font-medium hidden xl:table-cell">{t('members.colPasswordSent')}</th>}
+                {!ro && <th className="px-4 py-3 font-medium hidden xl:table-cell">{t('members.colLastLogin')}</th>}
                 <th className="px-4 py-3 font-medium w-20">{t('members.colActions')}</th>
               </tr>
             </thead>
@@ -1831,22 +1968,30 @@ function MembersSection() {
                   <td className="px-4 py-2.5">
                     <SocialIcons socials={memberSocials[m.id] || []} />
                   </td>
+                  {!ro && <td className="px-4 py-2.5 text-xs text-gray-500 hidden xl:table-cell whitespace-nowrap">{m.password_sent_at ? fmtDay(m.password_sent_at) : '—'}</td>}
+                  {!ro && <td className="px-4 py-2.5 text-xs hidden xl:table-cell whitespace-nowrap">
+                    {m.last_login_at ? <span className="text-gray-500">{fmtDay(m.last_login_at)}</span> : <span className="text-amber-600">{t('members.neverLoggedIn')}</span>}
+                  </td>}
                   <td className="px-4 py-2.5">
                     <div className="flex gap-1">
-                      <button onClick={() => setEditingMember(m)}
-                        className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600" title={t('members.editTitle')}>
+                      {(!ro || m.id === mectx.me?.member_id) && <button onClick={() => setEditingMember(m)}
+                        className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600" title={ro ? t('ui.myProfile') : t('members.editTitle')}>
                         <Edit2 size={14} />
-                      </button>
-                      <button onClick={() => setInviteModal(m)}
+                      </button>}
+                      {!ro && <button onClick={() => setInviteModal(m)}
                         className="p-1.5 rounded-lg hover:bg-blue-50 text-gray-400 hover:text-blue-600" title={t('members.inviteTitle')}>
                         <UserCheck size={14} />
-                      </button>
-                      <button onClick={() => toggleActive(m)}
+                      </button>}
+                      {!ro && m.active && <button onClick={() => sendNewPassword(m)} disabled={pwBusy === m.id}
+                        className="p-1.5 rounded-lg hover:bg-amber-50 text-gray-400 hover:text-amber-600 disabled:opacity-40" title={t('members.sendNewPassword')}>
+                        <KeyRound size={14} />
+                      </button>}
+                      {!ro && <button onClick={() => toggleActive(m)}
                         className={cn('p-1.5 rounded-lg text-gray-400 transition-colors',
                           m.active ? 'hover:bg-red-50 hover:text-red-500' : 'hover:bg-green-50 hover:text-green-500')}
                         title={m.active ? t('members.deactivate') : t('members.activate')}>
                         {m.active ? <Trash2 size={14} /> : <RefreshCw size={14} />}
-                      </button>
+                      </button>}
                     </div>
                   </td>
                 </tr>
@@ -1869,6 +2014,7 @@ function MembersSection() {
             assigned={editingMember ? (assignments[editingMember.id] || []) : []}
             onClose={() => setEditingMember(undefined)}
             onSaved={onSaved}
+            self={ro}
           />
         )}
         {inviteModal && (
@@ -1882,6 +2028,7 @@ function MembersSection() {
 // ─── Voting Section ──────────────────────────────────────────────────────────
 
 function VotingSection() {
+  const ro = useRO()
   const { t } = useTranslation()
   const [status, setStatus] = useState<VotingStatus | null>(null)
   const [allResults, setAllResults] = useState<{ date: string; results: VoteResult[] }[]>([])
@@ -1951,7 +2098,7 @@ function VotingSection() {
             {status?.open ? t('voting.isOpen') : t('voting.isClosed')}
           </div>
           {status && <div className="text-sm text-gray-500"><span className="font-semibold text-gray-900">{status.voteCount}</span> / {status.expected} votes</div>}
-          <div className="flex gap-2 ml-auto">
+          {!ro && <div className="flex gap-2 ml-auto">
             {!status?.open
               ? <button onClick={openVoting} disabled={loading} className="px-4 py-2 rounded-xl text-white text-sm font-medium disabled:opacity-50" style={{ background: RED }}>
                   {loading ? <Loader2 size={14} className="animate-spin" /> : t('voting.openVoting')}
@@ -1960,7 +2107,7 @@ function VotingSection() {
                   {loading ? <Loader2 size={14} className="animate-spin" /> : t('voting.closeVoting')}
                 </button>
             }
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -2019,6 +2166,7 @@ function VotingSection() {
 // ─── Group Value Section ─────────────────────────────────────────────────────
 
 function GroupValueSection() {
+  const ro = useRO()
   const { t } = useTranslation()
   const [period, setPeriod] = useState<Period>('all')
   const [history, setHistory] = useState<MeetingStatEntry[]>([])
@@ -2198,7 +2346,7 @@ function GroupValueSection() {
       )}
 
       {/* ── Calculator ── */}
-      <div className="bg-white rounded-2xl p-5 shadow-sm">
+      {!ro && <div className="bg-white rounded-2xl p-5 shadow-sm">
         <div className="flex items-center gap-3 mb-4 flex-wrap">
           <h2 className="font-semibold text-gray-800">{t('groupValue.meetingEntry')}</h2>
           <div className="ml-auto flex items-center gap-2">
@@ -2230,7 +2378,7 @@ function GroupValueSection() {
           className="w-full py-2.5 rounded-xl border-2 border-dashed border-gray-200 text-gray-400 text-sm hover:border-red-300 hover:text-red-500 transition-colors flex items-center justify-center gap-2">
           <Plus size={15} /> {t('groupValue.addRow')}
         </button>
-      </div>
+      </div>}
 
       {/* Pending table */}
       {pending.length > 0 && (
@@ -2353,9 +2501,9 @@ function GroupValueSection() {
                   <td className="px-4 py-3 text-center text-gray-600">{e.closed_deals}</td>
                   <td className="px-4 py-3 text-right font-medium text-gray-700">₪{e.deal_amount.toLocaleString()}</td>
                   <td className="px-3 py-3">
-                    <button onClick={() => deleteHistoryEntry(e.id)} className="p-1 rounded hover:bg-red-50 text-gray-300 hover:text-red-400">
+                    {!ro && <button onClick={() => deleteHistoryEntry(e.id)} className="p-1 rounded hover:bg-red-50 text-gray-300 hover:text-red-400">
                       <Trash2 size={13} />
-                    </button>
+                    </button>}
                   </td>
                 </tr>
               ))}
@@ -2501,6 +2649,7 @@ function PresEditModal({ date, members, item, onSave, onClose }: PresEditModalPr
 }
 
 function PresentationsSection() {
+  const ro = useRO()
   const { t, i18n } = useTranslation()
   const dayNames = useMemo(() => weekdayShortNames(i18n.language), [i18n.language])
   const [items, setItems] = useState<Presentation[]>([])
@@ -2627,7 +2776,7 @@ function PresentationsSection() {
 
             // Monday — meeting day cell
             return (
-              <div key={idx} onClick={() => setEditingDate(dateStr)}
+              <div key={idx} onClick={() => { if (!ro) setEditingDate(dateStr) }}
                 className={cn(
                   'h-20 border-b border-r border-gray-100 p-1.5 cursor-pointer transition-colors select-none',
                   isLastCol && 'border-r-0',
@@ -2694,6 +2843,7 @@ interface GroupInfo {
 }
 
 function GroupSettingsSection() {
+  const ro = useRO()
   const { t, i18n } = useTranslation()
   const { reload: reloadGroups } = useGroups()
   const [g, setG] = useState<GroupInfo | null>(null)
@@ -2731,6 +2881,7 @@ function GroupSettingsSection() {
       <h1 className="text-2xl font-bold text-gray-900">{t('ui.groupSettings')}</h1>
       {OWNER_PAGE && <ReadinessPanel />}
 
+      <fieldset disabled={ro} className="space-y-5 min-w-0 border-0 p-0 m-0">
       <div className="bg-white rounded-2xl p-5 shadow-sm space-y-4">
         <div>
           <label className={label}>{t('ui.groupName')}</label>
@@ -2814,14 +2965,17 @@ function GroupSettingsSection() {
             onChange={e => set({ payment_amount: e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')) })} className={cn(input, LTR_INPUT)} />
         </div>
       </div>
+      </fieldset>
 
-      <div className="flex items-center gap-3">
+      {!ro && <div className="flex items-center gap-3">
         <button onClick={save} disabled={saving}
           className="px-5 py-2.5 rounded-xl text-white text-sm font-semibold disabled:opacity-50 flex items-center gap-2" style={{ background: RED }}>
           {saving && <Loader2 size={14} className="animate-spin" />} {t('ui.save')}
         </button>
         {msg && <span className={cn('text-sm', msg.ok ? 'text-green-600' : 'text-red-600')}>{msg.text}</span>}
-      </div>
+      </div>}
+
+      {OWNER_PAGE && <PasswordsPanel />}
 
       {OWNER_PAGE && <ImportPanel kind="members" />}
       {OWNER_PAGE && <ImportPanel kind="guests" />}
@@ -3055,6 +3209,7 @@ function ImportPanel({ kind }: { kind: 'members' | 'guests' }) {
 interface ReviewItem { id: number; received_at: string; reason: string; groupName?: string; invitedByRaw?: string; name?: string; meetingDates?: string[] }
 
 function MailReviewSection() {
+  const ro = useRO()
   const { t } = useTranslation()
   const [items, setItems] = useState<ReviewItem[] | null>(null)
   const [groups, setGroups] = useState<{ id: number; name: string }[]>([])
@@ -3114,10 +3269,10 @@ function MailReviewSection() {
                 <option value="">{t('ui.mrPickInviter')}</option>
                 {(p.group ? members[p.group] || [] : []).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
-              <button onClick={() => act(it.id, 'resolve')} disabled={busy === it.id || !p.group || !p.member}
+              {!ro && <><button onClick={() => act(it.id, 'resolve')} disabled={busy === it.id || !p.group || !p.member}
                 className="px-4 py-1.5 rounded-xl text-white text-sm font-semibold disabled:opacity-40" style={{ background: RED }}>{t('ui.mrCreate')}</button>
               <button onClick={() => act(it.id, 'dismiss')} disabled={busy === it.id}
-                className="px-4 py-1.5 rounded-xl border border-gray-200 text-gray-600 text-sm disabled:opacity-40">{t('ui.mrDismiss')}</button>
+                className="px-4 py-1.5 rounded-xl border border-gray-200 text-gray-600 text-sm disabled:opacity-40">{t('ui.mrDismiss')}</button></>}
             </div>
           </div>
         )
@@ -3382,6 +3537,12 @@ function AdminApp({ owner }: { owner?: OwnerOpen }) {
     setCurrent({ id: g.id, slug: g.slug, name: g.name, status: g.status, default_language: g.default_language })
   }, [])
   useEffect(() => { if (authed) reloadGroups() }, [authed, reloadGroups])
+  const [me, setMe] = useState<Me | null>(null)
+  const [profileSignal, setProfileSignal] = useState(0)
+  useEffect(() => {
+    if (!authed) return
+    api('/api/auth/me').then(r => r.json()).then(setMe).catch(() => {})
+  }, [authed])
   const groupId = current ? current.id : null
   const groupCtx = useMemo(() => ({
     current, reload: reloadGroups, owner: !!owner, back: owner ? owner.back : () => {},
@@ -3428,8 +3589,11 @@ function AdminApp({ owner }: { owner?: OwnerOpen }) {
 
   const logout = () => { if (owner) { owner.back(); return } localStorage.removeItem(TOKEN_KEY); setAuthed(false) }
 
-  if (!authed) return <LoginScreen onLogin={() => setAuthed(true)} />
-  if (current === null) return <div className="min-h-screen flex items-center justify-center"><Loader2 className="animate-spin text-gray-400" /></div>
+  if (!authed) {
+    if (!OWNER_PAGE) { window.location.replace('/login'); return null }       // old /admin links: sign in on /login (task 18)
+    return <LoginScreen onLogin={() => setAuthed(true)} />
+  }
+  if (current === null || me === null) return <div className="min-h-screen flex items-center justify-center"><Loader2 className="animate-spin text-gray-400" /></div>
 
   const sidebarW = isMobile ? 0 : collapsed ? 64 : 240
   const showBanner = wahaOk === false && !wahaBannerDismissed
@@ -3447,6 +3611,7 @@ function AdminApp({ owner }: { owner?: OwnerOpen }) {
 
   return (
     <GroupCtx.Provider value={groupCtx}>
+    <MeCtx.Provider value={{ me, profileSignal, openProfile: () => { setSection('members'); setProfileSignal(n => n + 1) } }}>
     <div className="min-h-screen bg-gray-100">
       {isMobile ? (
         <>
@@ -3482,10 +3647,10 @@ function AdminApp({ owner }: { owner?: OwnerOpen }) {
               <span className="text-sm font-medium flex-1">
                 ⚠️ {t('ui.waDownBanner')}
               </span>
-              <button onClick={() => setWahaQrOpen(true)}
+              {me?.role !== 'member' && <button onClick={() => setWahaQrOpen(true)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-sm font-semibold flex-shrink-0 transition-colors">
                 🔄 {t('ui.reconnect')}
-              </button>
+              </button>}
               <button onClick={() => setWahaBannerDismissed(true)}
                 className="p-1 rounded hover:bg-red-700 flex-shrink-0">
                 <X size={16} />
@@ -3493,6 +3658,9 @@ function AdminApp({ owner }: { owner?: OwnerOpen }) {
             </motion.div>
           )}
         </AnimatePresence>
+        {me?.legacy && (
+          <div className="bg-amber-100 text-amber-900 text-sm px-5 py-2.5 font-medium">⚠️ {t('ui.legacyAdminBanner')}</div>
+        )}
         <div className="p-3 sm:p-6 max-w-7xl mx-auto">
           <AnimatePresence mode="wait">
             <motion.div key={section} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
@@ -3518,6 +3686,7 @@ function AdminApp({ owner }: { owner?: OwnerOpen }) {
         )}
       </AnimatePresence>
     </div>
+    </MeCtx.Provider>
     </GroupCtx.Provider>
   )
 }

@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>BNI — Вход</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { --red: #C41230; --red-dark: #9e0e26; --text: #1a1a1a; --muted: #6b7280; --border: #d1d5db; --bg: #f8f9fa; --radius: 10px; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif; background: var(--bg); color: var(--text);
+           min-height: 100dvh; display: flex; flex-direction: column; align-items: center; padding: 24px 16px 40px; }
+    .logo { font-family: Arial Black, Arial, sans-serif; font-size: 28px; color: var(--red); letter-spacing: -1px; margin: 12px 0 20px; }
+    .card { width: 100%; max-width: 380px; background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 22px 20px; }
+    h1 { font-size: 20px; margin-bottom: 14px; }
+    label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+    select, input { width: 100%; font-size: 16px; padding: 11px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; color: var(--text); }
+    input.ltr { direction: ltr; text-align: left; }
+    button.main { width: 100%; margin-top: 18px; font-size: 16px; font-weight: 600; padding: 12px; border: 0; border-radius: var(--radius); background: var(--red); color: #fff; cursor: pointer; }
+    button.main:hover { background: var(--red-dark); }
+    button.main:disabled { opacity: .6; cursor: default; }
+    .msg { margin-top: 12px; font-size: 14px; min-height: 1.2em; }
+    .err { color: var(--red); }
+    .ok { color: #166534; }
+    .links { margin-top: 14px; font-size: 14px; display: flex; justify-content: space-between; }
+    .links a, .lang button { color: var(--red); background: none; border: 0; cursor: pointer; font-size: 14px; text-decoration: underline; }
+    .lang { margin-bottom: 8px; align-self: flex-end; max-width: 380px; width: 100%; text-align: end; }
+    .lang button { margin: 0 4px; }
+    .lang button.on { font-weight: 700; text-decoration: none; color: var(--text); }
+  </style>
+</head>
+<body>
+  <div class="lang" id="lang"><button data-l="ru">RU</button><button data-l="he">עב</button></div>
+  <div class="logo">BNI</div>
+  <div class="card">
+    <h1 id="title"></h1>
+    <label id="lblGroup" for="group"></label>
+    <select id="group"></select>
+    <div id="loginFields">
+      <label id="lblPass" for="pass"></label>
+      <input id="pass" type="password" class="ltr" autocomplete="current-password" autocapitalize="characters" spellcheck="false" />
+    </div>
+    <div id="forgotFields" hidden>
+      <label id="lblPhone" for="phone"></label>
+      <input id="phone" type="tel" dir="ltr" class="ltr" autocomplete="tel" />
+    </div>
+    <button class="main" id="go"></button>
+    <div class="msg" id="msg" role="status"></div>
+    <div class="links"><a href="#" id="toggle"></a></div>
+  </div>
+
+<script>
+  const T = {
+    ru: { login: 'Вход', forgot: 'Забыли пароль?', group: 'Группа', pass: 'Пароль', go: 'Войти', phone: 'Номер телефона', send: 'Выслать пароль',
+          back: '← Назад ко входу', bad: 'Неверная группа или пароль', many: 'Слишком много попыток. Попробуйте позже.', net: 'Ошибка связи. Попробуйте ещё раз.',
+          sent: 'Если номер зарегистрирован в группе, пароль придёт в WhatsApp', nogroups: 'Нет доступных групп' },
+    he: { login: 'כניסה', forgot: 'שכחת סיסמה?', group: 'קבוצה', pass: 'סיסמה', go: 'כניסה', phone: 'מספר טלפון', send: 'שלח סיסמה',
+          back: 'חזרה לכניסה ←', bad: 'קבוצה או סיסמה שגויות', many: 'יותר מדי ניסיונות. נסה שוב מאוחר יותר.', net: 'שגיאת תקשורת. נסה שוב.',
+          sent: 'אם המספר רשום בקבוצה, הסיסמה תגיע ב-WhatsApp', nogroups: 'אין קבוצות זמינות' },
+  };
+  const $ = id => document.getElementById(id);
+  const q = new URLSearchParams(location.search);
+  let lang = 'ru', userLang = null, mode = (location.pathname === '/forgot' || q.get('forgot')) ? 'forgot' : 'login', groups = [];
+  try { userLang = localStorage.getItem('lang'); } catch {}
+  if (userLang !== 'ru' && userLang !== 'he') userLang = null;
+
+  function paint() {
+    const t = T[lang];
+    document.documentElement.lang = lang; document.documentElement.dir = lang === 'he' ? 'rtl' : 'ltr';
+    document.title = 'BNI — ' + t.login;
+    $('title').textContent = mode === 'forgot' ? t.forgot : t.login;
+    $('lblGroup').textContent = t.group; $('lblPass').textContent = t.pass; $('lblPhone').textContent = t.phone;
+    $('go').textContent = mode === 'forgot' ? t.send : t.go;
+    $('toggle').textContent = mode === 'forgot' ? t.back : t.forgot;
+    $('loginFields').hidden = mode === 'forgot'; $('forgotFields').hidden = mode !== 'forgot';
+    for (const b of document.querySelectorAll('#lang button')) b.classList.toggle('on', b.dataset.l === lang);
+    if (!groups.length) showMsg(t.nogroups, true);
+  }
+  function showMsg(text, isErr) { $('msg').textContent = text; $('msg').className = 'msg ' + (isErr ? 'err' : 'ok'); }
+  function currentGroup() { return groups.find(g => String(g.id) === $('group').value); }
+  function setLang(l, fromUser) { lang = l; if (fromUser) { userLang = l; try { localStorage.setItem('lang', l); } catch {} } $('msg').textContent = ''; paint(); }
+
+  $('lang').addEventListener('click', e => { const l = e.target.dataset && e.target.dataset.l; if (l) setLang(l, true); });
+  $('group').addEventListener('change', () => { const g = currentGroup(); if (g && !userLang) setLang(g.default_language === 'he' ? 'he' : 'ru'); });
+  $('toggle').addEventListener('click', e => { e.preventDefault(); mode = mode === 'forgot' ? 'login' : 'forgot'; $('msg').textContent = ''; paint(); });
+
+  async function post(url, body) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json().catch(() => ({})) };
+  }
+  async function submit() {
+    const g = currentGroup(); const t = T[lang];
+    if (!g) return;
+    $('go').disabled = true; $('msg').textContent = '';
+    try {
+      if (mode === 'forgot') {
+        await post('/api/auth/forgot', { group_id: g.id, phone: $('phone').value });
+        showMsg(t.sent, false);                       // always the same answer
+      } else {
+        const r = await post('/api/auth/login', { group_id: g.id, password: $('pass').value });
+        if (r.status === 200 && r.body.token) {
+          try { localStorage.setItem('admin_token', r.body.token); localStorage.setItem('lang', lang); } catch {}
+          location.href = '/admin';
+          return;
+        }
+        showMsg(r.status === 429 ? t.many : t.bad, true);
+      }
+    } catch { showMsg(t.net, true); }
+    $('go').disabled = false;
+  }
+  $('go').addEventListener('click', submit);
+  for (const id of ['pass', 'phone']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+
+  (async () => {
+    try {
+      groups = await (await fetch('/api/auth/groups')).json();
+      $('group').innerHTML = '';
+      for (const g of groups) { const o = document.createElement('option'); o.value = g.id; o.textContent = g.name; $('group').appendChild(o); }
+      const want = groups.find(g => g.slug === q.get('group'));
+      if (want) $('group').value = want.id;
+    } catch { groups = []; }
+    const g = currentGroup();
+    lang = userLang || (g && g.default_language === 'he' ? 'he' : 'ru');
+    paint();
+  })();
+</script>
+</body>
+</html>

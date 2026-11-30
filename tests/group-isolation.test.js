@@ -25,8 +25,9 @@ const B = groups.createGroup({ name: 'Second Group', slug: 'second' }).group.id;
 
 // ─── Regression guard ─────────────────────────────────────────────────────────
 
-// Only these tables may exist without group_id: `groups` itself and the global system settings.
-const NO_GROUP_ID_OK = new Set(['groups', 'settings', 'sqlite_sequence']);
+// Only these tables may exist without group_id: `groups` itself, the global system settings and the platform flags
+// (task 18: e.g. the switch-off of the legacy ADMIN_PASSWORD; platform data, not data of a group).
+const NO_GROUP_ID_OK = new Set(['groups', 'settings', 'platform_flags', 'sqlite_sequence']);
 
 test('GUARD: every table has group_id (new table without group_id fails the build)', () => {
   const tables = dbm.db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map(r => r.name);
@@ -248,7 +249,7 @@ const get = async (p, headers = {}) => { const r = await fetch(base + p, { heade
 test('server: start', async () => {
   port = 39000 + Math.floor(Math.random() * 900);
   base = `http://127.0.0.1:${port}`;
-  server = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(port), ADMIN_PASSWORD: 'iso-test-pw', OWNER_PASSWORD: 'iso-owner-pw', WAHA_URL: 'http://127.0.0.1:1', MAIL_INTAKE_SECRET: '' }, stdio: 'ignore' });
+  server = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', ADMIN_PASSWORD: 'iso-test-pw', OWNER_PASSWORD: 'iso-owner-pw', WAHA_URL: 'http://127.0.0.1:1', MAIL_INTAKE_SECRET: '' }, stdio: 'ignore' });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/api/test')).ok) return; } catch {} await new Promise(r => setTimeout(r, 250)); }
   assert.fail('server did not start');
 });
@@ -381,7 +382,7 @@ test('public pages for a Hebrew group: rtl, and a missing translation falls back
 test('server: the guest page of a Hebrew group still renders (Russian text) and tells the page its language', async () => {
   // started in the earlier server test; restart a short-lived one here because that test stopped it
   const p2 = 39900 + Math.floor(Math.random() * 90);
-  const srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(p2), ADMIN_PASSWORD: 'iso-test-pw', WAHA_URL: 'http://127.0.0.1:1', MAIL_INTAKE_SECRET: '' }, stdio: 'ignore' });
+  const srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(p2), PASSWORD_PEPPER: 'test-pepper', ADMIN_PASSWORD: 'iso-test-pw', WAHA_URL: 'http://127.0.0.1:1', MAIL_INTAKE_SECRET: '' }, stdio: 'ignore' });
   try {
     for (let i = 0; i < 60; i++) { try { if ((await fetch(`http://127.0.0.1:${p2}/api/test`)).ok) break; } catch {} await new Promise(r => setTimeout(r, 250)); }
     const r = await fetch(`http://127.0.0.1:${p2}/guest?group=seedgrp`);

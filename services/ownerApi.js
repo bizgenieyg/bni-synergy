@@ -92,6 +92,11 @@ function createOwnerRouter(deps) {
     res.json(out);
   });
 
+  // Password rollout of a group (task 18): same engine as the group admin's button.
+  const reply = (res, out) => (out.error ? res.status(out.code || 400).json({ error: out.error, status: out.status }) : res.json(out));
+  r.post('/groups/:id/passwords/send', async (req, res) => reply(res, await deps.passwords.start(req.ownerGroup.id)));
+  r.get('/groups/:id/passwords/status', (req, res) => res.json(deps.passwords.status(req.ownerGroup.id)));
+
   r.use((req, res) => res.status(404).json({ error: 'not found' }));
   return r;
 }

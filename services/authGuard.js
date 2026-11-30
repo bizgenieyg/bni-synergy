@@ -10,6 +10,10 @@ const crypto = require('crypto');
 // ':num' = digits only, any other ':name' = one path segment.
 const PUBLIC_ROUTES = [
   ['POST', '/api/admin/login'],
+  // member login (task 18): group list for the login page, login, "forgot password"
+  ['GET',  '/api/auth/groups'],
+  ['POST', '/api/auth/login'],
+  ['POST', '/api/auth/forgot'],
   ['GET',  '/api/test'],
   // guest registration / confirmation / voting (guest.html, confirm.html, voting.html)
   ['POST', '/api/register'],
@@ -71,28 +75,42 @@ function bearer(req) {
   return auth.startsWith('Bearer ') ? auth.slice(7) : '';
 }
 
-// Two kinds of staff tokens:
-//  - admin token  (ADMIN_PASSWORD): a group admin. Until roles exist (task 18) it is bound to ONE group, adminGroupId.
-//  - owner token  (OWNER_PASSWORD): the owner of the platform; separate secret, separate derivation. It works on the
-//    /api/owner/* routes and on the group admin routes of ANY group, but only with an explicit group (X-Group-Id).
+// Staff tokens (task 18):
+//  - owner token (OWNER_PASSWORD): the owner of the platform; separate secret and derivation. It works on /api/owner/*
+//    and on the group routes of ANY group, but only with an explicit group (X-Group-Id).
+//  - member session token ("m1.<payload>.<sig>", services/passwords.js): a member of ONE group. The group and the role come
+//    from the server (members.resolveToken): role 'admin' when a position of the member has grants_admin, else 'member'.
+//  - legacy admin token (ADMIN_PASSWORD): the old shared password, bound to ONE group (adminGroupId). Works until
+//    scripts/disable-legacy-admin.js switches it off (legacyEnabled() false).
 // The owner panel is off (every /api/owner/* and /owner is a 404) while OWNER_PASSWORD is empty or equals ADMIN_PASSWORD.
 const OWNER_PREFIX = '/api/owner';
 const makeOwnerToken = password => crypto.createHmac('sha256', password + 'bni-synergy-owner-salt').digest('hex');
 
-function createAuth(password, { ownerPassword = '', adminGroupId = 1 } = {}) {
-  if (!password) throw new Error('ADMIN_PASSWORD is required');
-  const expected = makeStaticToken(password);
+function createAuth(password, { ownerPassword = '', adminGroupId = 1, members = null, legacyEnabled = () => true, noLegacy = false } = {}) {
+  if (!password && !noLegacy) throw new Error('ADMIN_PASSWORD is required');
+  const expected = password ? makeStaticToken(password) : '';
   const ownerEnabled = !!ownerPassword && ownerPassword !== password;
   const ownerExpected = ownerEnabled ? makeOwnerToken(ownerPassword) : '';
-  // 'owner' | 'admin' | null
-  const roleOf = req => {
+  const legacyOn = () => !!password && legacyEnabled();
+  // { role: 'owner' | 'admin' | 'member', groupId?, memberId?, legacy? } | null, cached on the request
+  const identify = req => {
+    if (req._staff !== undefined) return req._staff;
     const t = bearer(req);
-    if (t === '') return null;
-    if (ownerEnabled && safeEqual(t, ownerExpected)) return 'owner';
-    return safeEqual(t, expected) ? 'admin' : null;
+    let id = null;
+    if (t !== '') {
+      if (ownerEnabled && safeEqual(t, ownerExpected)) id = { role: 'owner' };
+      else if (legacyOn() && safeEqual(t, expected)) id = { role: 'admin', groupId: adminGroupId, legacy: true };
+      else if (members && t.startsWith('m1.')) {
+        const r = members.resolveToken(t);
+        if (r) id = { role: r.role, groupId: r.groupId, memberId: r.memberId };
+      }
+    }
+    try { req._staff = id; } catch { /* frozen request */ }
+    return id;
   };
-  // any staff token (admin or owner): what "is the caller allowed to see the full data" asks
-  const isAdminRequest = req => roleOf(req) !== null;
+  const roleOf = req => { const i = identify(req); return i ? i.role : null; };
+  // any staff token (owner, admin or member): what "is the caller allowed to see the full data" asks
+  const isAdminRequest = req => identify(req) !== null;
   const adminAuth = (req, res, next) => {
     if (!isAdminRequest(req)) return res.status(401).json({ error: 'Unauthorized' });
     next();
@@ -103,7 +121,7 @@ function createAuth(password, { ownerPassword = '', adminGroupId = 1 } = {}) {
     if (full === OWNER_PREFIX || full.startsWith(OWNER_PREFIX + '/')) {
       const role = roleOf(req);
       if (role === 'owner') return next();
-      return res.status(role === 'admin' ? 403 : 401).json({ error: role === 'admin' ? 'Forbidden' : 'Unauthorized' });
+      return res.status(role ? 403 : 401).json({ error: role ? 'Forbidden' : 'Unauthorized' });
     }
     if (isPublicRoute(req.method, full)) return next();
     return adminAuth(req, res, next);
@@ -113,11 +131,13 @@ function createAuth(password, { ownerPassword = '', adminGroupId = 1 } = {}) {
     ownerEnabled,
     ownerToken: ownerExpected,
     adminGroupId,
+    identify,
     roleOf,
     isAdminRequest,
     adminAuth,
     guard,
-    checkPassword: pw => typeof pw === 'string' && safeEqual(pw, password),
+    legacyOn,
+    checkPassword: pw => legacyOn() && typeof pw === 'string' && safeEqual(pw, password),
     checkOwnerPassword: pw => ownerEnabled && typeof pw === 'string' && safeEqual(pw, ownerPassword),
   };
 }

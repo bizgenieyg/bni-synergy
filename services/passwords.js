@@ -1,0 +1,108 @@
+'use strict';
+
+// Member passwords (task 18). Pure helpers, no Express. The plain password exists only while it is generated and in
+// the WhatsApp message that carries it: the DB keeps a scrypt hash (verification) and an HMAC lookup (finding the member).
+//
+// Format: 2 Latin initials (upper case) + 6 random digits, e.g. YG482193. Unique inside a group.
+
+const crypto = require('crypto');
+
+// ─── Transliteration of initials (Russian and Hebrew -> Latin) ────────────────────────────────────────────
+
+const RU = {
+  а: 'A', б: 'B', в: 'V', г: 'G', д: 'D', е: 'E', ё: 'E', ж: 'Z', з: 'Z', и: 'I', й: 'Y', к: 'K', л: 'L', м: 'M',
+  н: 'N', о: 'O', п: 'P', р: 'R', с: 'S', т: 'T', у: 'U', ф: 'F', х: 'H', ц: 'C', ч: 'C', ш: 'S', щ: 'S', ы: 'Y',
+  э: 'E', ю: 'Y', я: 'Y',
+};
+const HE = {
+  א: 'A', ב: 'B', ג: 'G', ד: 'D', ה: 'H', ו: 'V', ז: 'Z', ח: 'H', ט: 'T', י: 'Y', כ: 'K', ך: 'K', ל: 'L', מ: 'M',
+  ם: 'M', נ: 'N', ן: 'N', ס: 'S', ע: 'A', פ: 'P', ף: 'P', צ: 'Z', ץ: 'Z', ק: 'K', ר: 'R', ש: 'S', ת: 'T',
+};
+
+function latinOf(ch) {
+  const c = ch.toLowerCase();
+  if (/^[a-z]$/.test(c)) return c.toUpperCase();
+  return RU[c] || HE[ch] || '';
+}
+
+// First mappable letter of each of the first two words; fewer than two letters -> 'XX'.
+function initialsOf(...names) {
+  for (const name of names) {
+    const words = String(name || '').split(/[\s\-.,]+/).filter(Boolean);
+    const out = [];
+    for (const w of words) {
+      const l = [...w].map(latinOf).find(Boolean);
+      if (l) out.push(l);
+      if (out.length === 2) break;
+    }
+    if (out.length === 2) return out.join('');
+    if (out.length === 1 && words.length === 1) {   // a one-word name: its first two letters
+      const ls = [...words[0]].map(latinOf).filter(Boolean);
+      if (ls.length >= 2) return ls.slice(0, 2).join('');
+    }
+  }
+  return 'XX';
+}
+
+// ─── Password, lookup, hash ───────────────────────────────────────────────────────────────────────────────
+
+const FORMAT = /^[A-Z]{2}\d{6}$/;
+const normalize = pw => String(pw == null ? '' : pw).replace(/\s+/g, '').toUpperCase();
+
+const randomPassword = initials => initials + String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+
+// exists(password) -> true when the password is already taken in the group (either slot). Retries until free.
+function generateUnique(member, exists, { random = randomPassword, maxTries = 200 } = {}) {
+  const ini = initialsOf(member.name, member.name_he);
+  for (let i = 0; i < maxTries; i++) {
+    const pw = random(ini);
+    if (!exists(pw)) return pw;
+  }
+  throw new Error('could not generate a unique password');
+}
+
+const lookupOf = (pepper, groupId, password) =>
+  crypto.createHmac('sha256', pepper).update(`${groupId}:${normalize(password)}`).digest('hex');
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const key = crypto.scryptSync(normalize(password), salt, 32);
+  return `scrypt$${salt.toString('hex')}$${key.toString('hex')}`;
+}
+
+function verifyPassword(password, stored) {
+  const m = /^scrypt\$([0-9a-f]+)\$([0-9a-f]+)$/.exec(String(stored || ''));
+  if (!m) return false;
+  const want = Buffer.from(m[2], 'hex');
+  const got = crypto.scryptSync(normalize(password), Buffer.from(m[1], 'hex'), want.length);
+  return crypto.timingSafeEqual(got, want);
+}
+
+// ─── Session token (30 days): signed, carries member_id, group_id, role; no password inside ───────────────
+// The role in the token is informational: the server decides the real role from the member's positions on every request.
+
+const SESSION_DAYS = 30;
+const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+const sessionKey = pepper => crypto.createHmac('sha256', pepper).update('bni-member-session-v1').digest();
+
+function signSession(pepper, { memberId, groupId, role }, { now = Date.now, days = SESSION_DAYS } = {}) {
+  const body = b64({ m: memberId, g: groupId, r: role, exp: now() + days * 86400 * 1000 });
+  const sig = crypto.createHmac('sha256', sessionKey(pepper)).update(body).digest('base64url');
+  return `m1.${body}.${sig}`;
+}
+
+function verifySession(pepper, token, { now = Date.now } = {}) {
+  const m = /^m1\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(String(token || ''));
+  if (!m) return null;
+  const want = crypto.createHmac('sha256', sessionKey(pepper)).update(m[1]).digest();
+  let got; try { got = Buffer.from(m[2], 'base64url'); } catch { return null; }
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
+  let p; try { p = JSON.parse(Buffer.from(m[1], 'base64url').toString()); } catch { return null; }
+  if (!p || !Number.isInteger(p.m) || !Number.isInteger(p.g) || !(p.exp > now())) return null;
+  return { memberId: p.m, groupId: p.g };
+}
+
+module.exports = {
+  initialsOf, FORMAT, normalize, randomPassword, generateUnique, lookupOf, hashPassword, verifyPassword,
+  signSession, verifySession, SESSION_DAYS,
+};
