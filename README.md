@@ -250,7 +250,7 @@ session sends to `/login`. The owner still signs in only on `/owner` (`OWNER_PAS
   The session token (30 days, signed, no password inside) carries member and group; the group is never taken from the browser.
   - member: reads everything in his group, changes only his own card (profession, birthday, socials, photo); any other write is a
     403; no WhatsApp pairing; the editing buttons are hidden in the UI.
-  - admin: everything in his group except creating groups, activating, importing (owner), `test_mode` and the bulk password rollout (buttons of the owner panel only; an admin can still re-issue the password of ONE member). Card changes (profile, socials, photo) always need a session: `profile.html` sends to `/login` first.
+  - admin: everything in his group except creating groups, activating, importing (owner), `test_mode` and the bulk password rollout (buttons of the owner panel only; a member who forgot his password uses "Forgot password?", the admin has no button for it). Card changes (profile, socials, photo) always need a session: `profile.html` sends to `/login` first.
   - a record of another group by id is a 404, another `X-Group-Id` is a 403.
 - **Rollout**: "Generate and send passwords" (admin of the group, or the owner on the group card) sends to the active members who have
   none, only while the group's WhatsApp is `WORKING`: batches of 10, 10-50 s between messages, 5-10 min between batches, progress in

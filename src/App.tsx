@@ -1709,8 +1709,6 @@ function MembersSection() {
   const ro = useRO()
   const mectx = useContext(MeCtx)
   const [onlyNeverLoggedIn, setOnlyNeverLoggedIn] = useState(false)
-  const [pwBusy, setPwBusy] = useState<number | null>(null)
-  const [pwMsg, setPwMsg] = useState('')
   const { t, i18n } = useTranslation()
   const [positionDefs, setPositionDefs] = useState<PositionDef[]>([])
   const [assignments, setAssignments] = useState<Record<number, PositionAssignment[]>>({})
@@ -1809,16 +1807,6 @@ function MembersSection() {
     if (mine) setEditingMember(mine)
   }, [ro, mectx.profileSignal, mectx.me, members, loading])
 
-  const sendNewPassword = async (m: Member) => {
-    if (!window.confirm(t('members.sendNewPasswordConfirm', { name: m.name }))) return
-    setPwBusy(m.id); setPwMsg('')
-    const r = await api(`/api/members/${m.id}/password/send`, { method: 'POST' })
-    const d = await r.json().catch(() => ({}))
-    setPwMsg(r.ok ? t('members.passwordSentTo', { name: m.name }) : d.error === 'whatsapp_not_working' ? t('members.pwNoWhatsapp', { status: d.status || '' }) : (d.error || `HTTP ${r.status}`))
-    setPwBusy(null)
-    if (r.ok) load()
-  }
-
   const displayed = members
     .filter(m => !onlyNeverLoggedIn || (m.active && !m.last_login_at))
     .filter(m => showInactive || m.active)
@@ -1898,7 +1886,6 @@ function MembersSection() {
         </div>
       ) : (
         <>
-      {pwMsg && <p className="text-sm text-gray-600">{pwMsg}</p>}
       <div className="flex gap-3 items-center">
         <div className="relative flex-1">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -1980,10 +1967,6 @@ function MembersSection() {
                       {!ro && <button onClick={() => setInviteModal(m)}
                         className="p-1.5 rounded-lg hover:bg-blue-50 text-gray-400 hover:text-blue-600" title={t('members.inviteTitle')}>
                         <UserCheck size={14} />
-                      </button>}
-                      {!ro && m.active && <button onClick={() => sendNewPassword(m)} disabled={pwBusy === m.id}
-                        className="p-1.5 rounded-lg hover:bg-amber-50 text-gray-400 hover:text-amber-600 disabled:opacity-40" title={t('members.sendNewPassword')}>
-                        <KeyRound size={14} />
                       </button>}
                       {!ro && <button onClick={() => toggleActive(m)}
                         className={cn('p-1.5 rounded-lg text-gray-400 transition-colors',

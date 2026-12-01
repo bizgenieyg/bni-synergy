@@ -439,7 +439,8 @@ test('server: rollout and re-issue through the API; no WhatsApp, no rollout; own
   assert.equal((await login(GA, pass)).status, 200);
   assert.ok(!serverLog.includes(pass), 'the password must not be logged');
   // "send a new password" to one member
-  const r = await j(`/api/members/${memberA.id}/password/send`, { method: 'POST', headers: ah });
+  assert.equal((await j(`/api/members/${memberA.id}/password/send`, { method: 'POST', headers: ah })).status, 403);   // not for a group admin
+  const r = await j(`/api/members/${memberA.id}/password/send`, { method: 'POST', headers: oh });
   assert.equal(r.status, 200);
   const newPass = passwordIn(sentTo(memberA.phone)[0].text);
   assert.equal((await login(GA, 'PM100001')).status, 401);

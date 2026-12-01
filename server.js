@@ -1023,7 +1023,7 @@ const passwordReply = (res, out) => (out.error ? res.status(out.code || 400).jso
 const ownerOnly = (req, res, next) => { const id = auth.identify(req); return id && id.role === 'owner' ? next() : res.status(403).json({ error: 'forbidden: owner only' }); };
 app.post('/api/passwords/send', ownerOnly, async (req, res) => passwordReply(res, await passwordMailer.start(req.groupId)));
 app.get('/api/passwords/status', ownerOnly, (req, res) => res.json(passwordMailer.status(req.groupId)));
-app.post('/api/members/:id/password/send', async (req, res) => passwordReply(res, await passwordMailer.sendNew(req.groupId, Number(req.params.id))));
+app.post('/api/members/:id/password/send', ownerOnly, async (req, res) => passwordReply(res, await passwordMailer.sendNew(req.groupId, Number(req.params.id))));
 
 app.get('/api/guests/active-count', (req, res) => {
   const next  = meetingDateFor(req.groupId);
