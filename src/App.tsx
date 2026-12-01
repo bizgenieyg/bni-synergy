@@ -2863,6 +2863,7 @@ function GroupSettingsSection() {
       <h1 className="text-2xl font-bold text-gray-900">{t('ui.groupSettings')}</h1>
       {OWNER_PAGE && <ReadinessPanel />}
       {OWNER_PAGE && <TestModePanel />}
+      {OWNER_PAGE && <ChapterHint />}
 
       <fieldset disabled={ro} className="space-y-5 min-w-0 border-0 p-0 m-0">
       <div className="bg-white rounded-2xl p-5 shadow-sm space-y-4">
@@ -2985,16 +2986,23 @@ function GroupBar() {
   )
 }
 
-function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number, wahaError: string) => void }) {
-  const { t } = useTranslation()
-  const [f, setF] = useState({ name: '', slug: '', timezone: 'Asia/Jerusalem', language: 'he' })
+interface ChapterPrefill { name: string; slug: string; language: string; meeting_weekday: number | null; meeting_time: string | null; meeting_type: string | null; mail_names: string }
+
+// `chapter` = a row of the directory: the form starts filled in (the owner checks and may change everything).
+function CreateGroupModal({ onClose, onCreated, chapter }: { onClose: () => void; onCreated: (id: number, wahaError: string) => void; chapter?: { id: number; prefill: ChapterPrefill } }) {
+  const { t, i18n } = useTranslation()
+  const pf = chapter?.prefill
+  const [f, setF] = useState({ name: pf?.name ?? '', slug: pf?.slug ?? '', timezone: 'Asia/Jerusalem', language: pf?.language ?? 'he',
+    meeting_weekday: pf?.meeting_weekday != null ? String(pf.meeting_weekday) : '', meeting_time: pf?.meeting_time ?? '', meeting_type: pf?.meeting_type ?? '', mail_names: pf?.mail_names ?? '' })
+  const dayNames = useMemo(() => Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(i18n.language, { weekday: 'long' }).format(new Date(2023, 0, 1 + i))), [i18n.language])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const input = 'w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-red-400'
   const submit = async () => {
     setBusy(true); setErr('')
     try {
-      const r = await api('/api/owner/groups', { method: 'POST', body: JSON.stringify(f) })
+      const payload = chapter ? { ...f, directory_id: chapter.id } : { name: f.name, slug: f.slug, timezone: f.timezone, language: f.language }
+      const r = await api('/api/owner/groups', { method: 'POST', body: JSON.stringify(payload) })
       const d = await r.json()
       if (!r.ok) setErr(d.error || 'Error')
       else onCreated(d.group.id, d.wahaError || '')
@@ -3017,6 +3025,22 @@ function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreat
             <select value={f.language} onChange={e => setF({ ...f, language: e.target.value })} className={input}>
               <option value="he">עברית</option><option value="ru">Русский</option><option value="en">English</option></select></div>
         </div>
+        {chapter && <>
+          <div className="grid grid-cols-3 gap-3">
+            <div className="col-span-2"><label className="text-xs font-medium text-gray-500 block mb-1">{t('ui.meetingWeekday')}</label>
+              <select value={f.meeting_weekday} onChange={e => setF({ ...f, meeting_weekday: e.target.value })} className={input}>
+                <option value="">—</option>{dayNames.map((n, i) => <option key={i} value={i}>{n}</option>)}</select></div>
+            <div><label className="text-xs font-medium text-gray-500 block mb-1">{t('ui.meetingTime')}</label>
+              <input type="time" value={f.meeting_time} onChange={e => setF({ ...f, meeting_time: e.target.value })} dir="ltr" className={cn(input, LTR_INPUT)} /></div>
+          </div>
+          <div><label className="text-xs font-medium text-gray-500 block mb-1">{t('ui.meetingFormat')}</label>
+            <select value={f.meeting_type} onChange={e => setF({ ...f, meeting_type: e.target.value })} className={input}>
+              <option value="">—</option><option value="offline">{t('ui.offline')}</option><option value="zoom">Zoom</option></select></div>
+          <div><label className="text-xs font-medium text-gray-500 block mb-1">{t('ui.mailNames')}</label>
+            <input value={f.mail_names} onChange={e => setF({ ...f, mail_names: e.target.value })} className={input} />
+            <p className="text-xs text-gray-400 mt-1">{t('ui.mailNamesHint')}</p></div>
+          <p className="text-xs text-gray-500">{t('ui.dirCheckHint')}</p>
+        </>}
         {err && <p className="text-sm text-red-600">{err}</p>}
         <div className="flex gap-2 justify-end pt-1">
           <button onClick={onClose} className="px-4 py-2 rounded-xl text-sm text-gray-600 hover:bg-gray-100">{t('ui.cgCancel')}</button>
@@ -3715,6 +3739,8 @@ function OwnerHome({ onOpen, onLogout }: { onOpen: (g: OwnerGroupRow, section: S
   const { t } = useTranslation()
   const [list, setList] = useState<OwnerGroupRow[] | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
+  const [fromChapter, setFromChapter] = useState<ChapterRow | null>(null)
+  const [dirOpen, setDirOpen] = useState(false)
   const [note, setNote] = useState('')
   const load = useCallback(async () => {
     const r = await api('/api/owner/groups')
@@ -3777,18 +3803,134 @@ function OwnerHome({ onOpen, onLogout }: { onOpen: (g: OwnerGroupRow, section: S
           )}
         </div>
         <div>
+          <button onClick={() => setDirOpen(o => !o)} className="text-lg font-bold text-gray-900 mb-2 flex items-center gap-2">
+            {t('ui.dirTitle')} <span className="text-sm text-gray-400 font-normal">{dirOpen ? '▲' : '▼'}</span>
+          </button>
+          {dirOpen && <ChaptersDirectory groupsList={list || []} onCreate={setFromChapter} onLinked={load} />}
+        </div>
+        <div>
           <h2 className="text-lg font-bold text-gray-900 mb-2">{t('ui.ownerLetters')}</h2>
           <MailReviewSection />
         </div>
       </div>
-      {createOpen && (
-        <CreateGroupModal onClose={() => setCreateOpen(false)} onCreated={async (id, wahaError) => {
-          setCreateOpen(false)
+      {(createOpen || fromChapter) && (
+        <CreateGroupModal chapter={fromChapter || undefined} onClose={() => { setCreateOpen(false); setFromChapter(null) }} onCreated={async (id, wahaError) => {
+          setCreateOpen(false); setFromChapter(null)
           await load()
           setNote(wahaError ? t('ui.cgWahaFail', { err: wahaError }) : '')
           const r = await api('/api/owner/groups'); if (r.ok) { const l: OwnerGroupRow[] = await r.json(); setList(l); const g = l.find(x => x.id === id); if (g) onOpen(g, 'group-settings') }
         }} />
       )}
+    </div>
+  )
+}
+
+// ─── Directory of BNI Israel chapters (task 17h): owner only ───────────────────────────────────────────────────
+
+interface ChapterRow {
+  id: number; name_he: string; region: string; meeting_weekday: number | null; meeting_time: string | null; meeting_type: string | null
+  chair_name: string; chair_phone: string; vice_name: string; vice_phone: string; treasurer_name: string; treasurer_phone: string
+  region_director_name: string; region_director_phone: string; page_url: string; bni_name: string
+  group_id: number | null; group_name: string | null; group_status: string | null; prefill: ChapterPrefill
+}
+const person = (name: string, phone: string) => (name || phone ? <>{name}{phone && <> <span dir="ltr" className="whitespace-nowrap">+{phone}</span></>}</> : <>—</>)
+
+function ChaptersDirectory({ groupsList, onCreate, onLinked }: { groupsList: OwnerGroupRow[]; onCreate: (c: ChapterRow) => void; onLinked: () => void; reloadKey?: number }) {
+  const { t, i18n } = useTranslation()
+  const [rows, setRows] = useState<ChapterRow[] | null>(null)
+  const [q, setQ] = useState(''); const [region, setRegion] = useState(''); const [director, setDirector] = useState('')
+  const [linking, setLinking] = useState<ChapterRow | null>(null); const [linkTo, setLinkTo] = useState(''); const [err, setErr] = useState('')
+  const load = useCallback(async () => { const r = await api('/api/owner/chapters'); if (r.ok) setRows(await r.json()) }, [])
+  useEffect(() => { load() }, [load, groupsList.length])
+  const dayNames = useMemo(() => Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(i18n.language, { weekday: 'short' }).format(new Date(2023, 0, 1 + i))), [i18n.language])
+  const regions = useMemo(() => [...new Set((rows || []).map(r => r.region).filter(Boolean))].sort(), [rows])
+  const directors = useMemo(() => [...new Set((rows || []).map(r => r.region_director_name).filter(Boolean))].sort(), [rows])
+  const shown = (rows || []).filter(r => (!region || r.region === region) && (!director || r.region_director_name === director)
+    && `${r.name_he} ${r.region} ${r.bni_name}`.toLowerCase().includes(q.trim().toLowerCase()))
+  const free = groupsList.filter(g => !(rows || []).some(r => r.group_id === g.id))
+  const doLink = async () => {
+    if (!linking || !linkTo) return
+    setErr('')
+    const r = await api(`/api/owner/chapters/${linking.id}/link`, { method: 'POST', body: JSON.stringify({ group_id: Number(linkTo) }) })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) { setErr(d.error || `HTTP ${r.status}`); return }
+    setLinking(null); setLinkTo(''); await load(); onLinked()
+  }
+  const th = 'px-3 py-2 text-start text-xs font-semibold text-gray-500'
+  const input = 'border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-red-400'
+  if (rows === null) return <div className="p-6 flex justify-center"><Loader2 className="animate-spin text-gray-400" /></div>
+  return (
+    <div className="space-y-3">
+      <div className="flex gap-2 flex-wrap">
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder={t('ui.dirSearch')} className={cn(input, 'flex-1 min-w-[10rem]')} />
+        <select value={region} onChange={e => setRegion(e.target.value)} className={input}><option value="">{t('ui.dirAllRegions')}</option>{regions.map(x => <option key={x}>{x}</option>)}</select>
+        <select value={director} onChange={e => setDirector(e.target.value)} className={input}><option value="">{t('ui.dirAllDirectors')}</option>{directors.map(x => <option key={x}>{x}</option>)}</select>
+      </div>
+      {rows.length === 0 ? <p className="text-sm text-gray-500 bg-white rounded-2xl p-4">{t('ui.dirEmpty')}</p> : (
+        <div className="bg-white rounded-2xl shadow-sm overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead><tr className="border-b border-gray-100">
+              <th className={th}>{t('ui.groupName')}</th><th className={th}>{t('ui.dirRegion')}</th><th className={th}>{t('ui.dirMeeting')}</th>
+              <th className={th}>{t('ui.meetingFormat')}</th><th className={th}>{t('ui.dirChair')}</th><th className={th}>{t('ui.dirTreasurer')}</th><th className={th}>{t('ui.dirCreated')}</th><th />
+            </tr></thead>
+            <tbody>
+              {shown.map(r => (
+                <tr key={r.id} className="border-b border-gray-50 align-top">
+                  <td className="px-3 py-2 font-medium text-gray-900">{r.name_he}</td>
+                  <td className="px-3 py-2 text-gray-600">{r.region}</td>
+                  <td className="px-3 py-2 text-gray-600 whitespace-nowrap">{r.meeting_weekday != null ? dayNames[r.meeting_weekday] : '—'} <span dir="ltr">{r.meeting_time || ''}</span></td>
+                  <td className="px-3 py-2 text-gray-600">{r.meeting_type === 'zoom' ? 'Zoom' : r.meeting_type === 'offline' ? t('ui.offline') : '—'}</td>
+                  <td className="px-3 py-2 text-gray-600">{person(r.chair_name, r.chair_phone)}</td>
+                  <td className="px-3 py-2 text-gray-600">{person(r.treasurer_name, r.treasurer_phone)}</td>
+                  <td className="px-3 py-2">{r.group_id ? <span className="text-green-700 text-xs font-semibold">{r.group_name}</span> : <span className="text-gray-400">—</span>}</td>
+                  <td className="px-3 py-2">
+                    {!r.group_id && <div className="flex gap-2 justify-end flex-wrap">
+                      <button onClick={() => onCreate(r)} className="px-3 py-1.5 rounded-lg text-xs font-medium text-white" style={{ background: RED }}>{t('ui.dirCreate')}</button>
+                      <button onClick={() => { setLinking(r); setLinkTo(''); setErr('') }} className="px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-gray-200">{t('ui.dirLink')}</button>
+                    </div>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {linking && (
+        <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4" onClick={() => setLinking(null)}>
+          <div className="bg-white rounded-2xl p-5 w-full max-w-sm space-y-3" onClick={e => e.stopPropagation()}>
+            <h2 className="text-lg font-bold text-gray-900">{t('ui.dirLink')}: {linking.name_he}</h2>
+            <select value={linkTo} onChange={e => setLinkTo(e.target.value)} className={cn(input, 'w-full')}>
+              <option value="">—</option>{free.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </select>
+            {err && <p className="text-sm text-red-600">{err}</p>}
+            <div className="flex gap-2 justify-end">
+              <button onClick={() => setLinking(null)} className="px-4 py-2 rounded-xl text-sm text-gray-600 hover:bg-gray-100">{t('ui.cgCancel')}</button>
+              <button onClick={doLink} disabled={!linkTo} className="px-4 py-2 rounded-xl text-white text-sm font-semibold disabled:opacity-50" style={{ background: RED }}>{t('ui.dirLink')}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// In the card of a group: the leadership of its chapter "according to the BNI site". Only a hint: nobody is created from it.
+function ChapterHint() {
+  const { t } = useTranslation()
+  const { current } = useGroups()
+  const [c, setC] = useState<ChapterRow | null>(null)
+  const gid = current?.id
+  useEffect(() => { if (gid) api(`/api/owner/groups/${gid}/chapter`).then(r => r.ok ? r.json() : null).then(setC).catch(() => {}) }, [gid])
+  if (!c) return null
+  const row = (label: string, n: string, p: string) => (n || p) ? <p className="text-sm text-gray-700"><span className="text-gray-400">{label}:</span> {person(n, p)}</p> : null
+  return (
+    <div className="bg-white rounded-2xl p-4 shadow-sm space-y-1">
+      <p className="text-sm font-semibold text-gray-700">{t('ui.dirHintTitle')} <span className="text-xs font-normal text-gray-400">— {t('ui.dirHintSource')}</span></p>
+      {row(t('ui.dirChair'), c.chair_name, c.chair_phone)}
+      {row(t('ui.dirVice'), c.vice_name, c.vice_phone)}
+      {row(t('ui.dirTreasurer'), c.treasurer_name, c.treasurer_phone)}
+      {row(t('ui.dirDirector'), c.region_director_name, c.region_director_phone)}
+      <p className="text-xs text-gray-400 pt-1">{t('ui.dirHintNote')}</p>
     </div>
   )
 }

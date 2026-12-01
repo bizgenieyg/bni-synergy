@@ -42,8 +42,8 @@ function unzip(buf) {
 
 const colIndex = ref => { let n = 0; for (const ch of ref.replace(/\d/g, '')) n = n * 26 + (ch.charCodeAt(0) - 64); return n - 1; };
 
-// -> array of rows (arrays of strings) of the FIRST sheet
-function readXlsx(buf) {
+// -> array of rows (arrays of strings) of the FIRST sheet, or of the sheet called `sheetName`
+function readXlsx(buf, sheetName) {
   const f = unzip(buf);
   const txt = n => (f[n] ? f[n].toString('utf8') : '');
   const shared = [];
@@ -51,7 +51,15 @@ function readXlsx(buf) {
     shared.push(unxml([...si[1].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(m => m[1]).join('')));
   }
   let sheetPath = 'xl/worksheets/sheet1.xml';
-  const first = /<sheet\b[^>]*r:id="([^"]+)"/.exec(txt('xl/workbook.xml'));
+  let first = /<sheet\b[^>]*r:id="([^"]+)"/.exec(txt('xl/workbook.xml'));
+  if (sheetName !== undefined) {
+    first = null;
+    for (const m of txt('xl/workbook.xml').matchAll(/<sheet\b[^>]*>/g)) {
+      const nm = /\bname="([^"]*)"/.exec(m[0]), id = /r:id="([^"]+)"/.exec(m[0]);
+      if (nm && id && unxml(nm[1]) === sheetName) first = id;
+    }
+    if (!first) throw new Error(`sheet "${sheetName}" not found`);
+  }
   if (first) {
     const rel = new RegExp(`<Relationship\\b[^>]*Id="${first[1]}"[^>]*>`).exec(txt('xl/_rels/workbook.xml.rels'));
     const target = rel && /Target="([^"]+)"/.exec(rel[0]);

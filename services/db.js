@@ -1036,6 +1036,21 @@ db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS uq_members_pw_next_lookup ON members(group_id, password_next_lookup) WHERE password_next_lookup IS NOT NULL AND active = 1;
   CREATE TABLE IF NOT EXISTS platform_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
 `);
+// Task 17h: directory of BNI Israel chapters (reference data for the owner panel, filled by scripts/import-chapters.js).
+// Not a group's data: group_id is only the link to the group created from the row (NULL until then).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS chapters_directory (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name_he TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT '',
+    meeting_weekday INTEGER, meeting_time TEXT, meeting_type TEXT,
+    chair_name TEXT NOT NULL DEFAULT '', chair_phone TEXT NOT NULL DEFAULT '',
+    vice_name TEXT NOT NULL DEFAULT '', vice_phone TEXT NOT NULL DEFAULT '',
+    treasurer_name TEXT NOT NULL DEFAULT '', treasurer_phone TEXT NOT NULL DEFAULT '',
+    region_director_name TEXT NOT NULL DEFAULT '', region_director_phone TEXT NOT NULL DEFAULT '',
+    page_url TEXT NOT NULL UNIQUE, bni_name TEXT NOT NULL DEFAULT '',
+    group_id INTEGER REFERENCES groups(id), imported_at TEXT NOT NULL
+  );
+`);
 const getFlag = key => { const r = db.prepare('SELECT value FROM platform_flags WHERE key = ?').get(key); return r ? r.value : ''; };
 const setFlag = (key, value) => db.prepare('INSERT INTO platform_flags (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
 // A deactivated member loses the password (a re-activated one gets a new one): no stale secrets, no unique-index clashes.

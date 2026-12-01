@@ -264,3 +264,18 @@ session sends to `/login`. The owner still signs in only on `/owner` (`OWNER_PAS
   `node scripts/disable-legacy-admin.js` is run (`--status` shows who has not signed in yet, `--enable` turns it back on). Then
   `ADMIN_PASSWORD` may be removed from `.env` (the server starts without it once the flag is set).
 - Tests: `tests/member-auth.test.js`.
+
+## Directory of BNI chapters (task 17h)
+
+Reference table `chapters_directory` for the owner panel (`/owner`, block "Справочник групп BNI"): 57 chapters of bni.co.il with schedule,
+format and leadership. It is NOT group data and is visible to the owner only (`/api/owner/chapters`, `/api/owner/groups/:id/chapter`).
+
+- **Personal data.** The Excel has names and phones of chapter leaders. It is never committed (no xlsx/json/fixtures in git). The owner puts it
+  on the server: `scp bni_groups_treasurers.xlsx root@45.93.95.122:/var/www/bni-synergy/data/import/` (`data/` is git-ignored).
+- **Import.** `node scripts/import-chapters.js /var/www/bni-synergy/data/import/bni_groups_treasurers.xlsx`. Sheet "Группы", columns by header.
+  Idempotent (key `page_url`); a re-run updates the rows and keeps the link to a created group. What does not parse is imported empty and
+  listed in the report (chapter names only, no personal data).
+- **Create from the directory.** "Создать группу из справочника" opens the create form filled in: name, weekday/time, format, language `he`,
+  names in letters (Hebrew name, `BNI <name>`, English part). The owner checks and may change it; the row is linked to the new group.
+  Group 1 is linked by hand ("Связать с существующей группой"). Leadership is shown in the group card as a hint "по данным сайта BNI";
+  members and positions are never created from it (they come from the members import).

@@ -26,8 +26,9 @@ const B = groups.createGroup({ name: 'Second Group', slug: 'second' }).group.id;
 // ─── Regression guard ─────────────────────────────────────────────────────────
 
 // Only these tables may exist without group_id: `groups` itself, the global system settings and the platform flags
-// (task 18: e.g. the switch-off of the legacy ADMIN_PASSWORD; platform data, not data of a group).
-const NO_GROUP_ID_OK = new Set(['groups', 'settings', 'platform_flags', 'sqlite_sequence']);
+// (task 18: e.g. the switch-off of the legacy ADMIN_PASSWORD; platform data, not data of a group) and the directory of
+// BNI chapters (task 17h: reference data of the owner panel; its group_id is only the link to a created group).
+const NO_GROUP_ID_OK = new Set(['groups', 'settings', 'platform_flags', 'chapters_directory', 'sqlite_sequence']);
 
 test('GUARD: every table has group_id (new table without group_id fails the build)', () => {
   const tables = dbm.db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map(r => r.name);
