@@ -66,17 +66,10 @@ const groupLink = (gid, p, extra = '') => {
   const g = groups.getGroup(gid);
   return `${PUBLIC_BASE}${p}?${extra ? extra + '&' : ''}group=${encodeURIComponent(g ? g.slug : '')}`;
 };
-const WEEKDAYS_RU = ['Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'];
-// "<weekday>, <date> в <time>": the weekday comes from the date, the time from the group (no time set = no time shown)
-function meetingWhen(ddmmyy, time) {
-  const p = String(ddmmyy || '').split('/').map(Number);
-  let day = '';
-  if (p.length >= 2 && p[0] && p[1]) {
-    const y = p[2] ? 2000 + p[2] : new Date().getFullYear();
-    day = WEEKDAYS_RU[new Date(Date.UTC(y, p[1] - 1, p[0])).getUTCDay()] + ', ';
-  }
-  return `${day}${formatMeetingDate(ddmmyy)}${time ? ' в ' + String(time).replace(/^0/, '') : ''}`;
-}
+// Every message of the system is a template of the group (table message_templates, tab "Сообщения"): task 19.
+const messages = require('./services/messages').createMessages({ db: db.db, groups, publicBase: PUBLIC_BASE, nextMeetingDate: gid => meetingDateFor(gid) });
+
+const scheduleStore = require('./services/messageSchedule').createScheduleStore(db.db);   // schedule of the automatic mailings + journal job_runs
 
 // Settings as the message builders and the admin UI know them: global settings plus the group's
 // address / Waze / Zoom (which moved from `settings` to `groups`).
@@ -89,13 +82,6 @@ function settingsFor(gid) {
     meeting_weekday: g.meeting_weekday === null ? '' : String(g.meeting_weekday), group_name: g.name, group_slug: g.slug,
     default_language: g.default_language,
     payment_url: g.payment_url, payment_amount: g.payment_amount == null ? '' : String(g.payment_amount) };
-}
-
-// Payment block of a message: only when the group has a payment link.
-function paymentBlock(gid) {
-  const g = groups.getGroup(gid);
-  if (!g || !g.payment_url) return '';
-  return `💳 Оплата участия${g.payment_amount ? ` (${g.payment_amount}₪)` : ''}:\n${g.payment_url}\n\n`;
 }
 
 // ─── Multer (photo uploads) ───────────────────────────────────────────────────
@@ -117,138 +103,6 @@ const upload = multer({
 });
 
 // ─── Utility helpers ──────────────────────────────────────────────────────────
-
-function formatMeetingDate(ddmmyy) {
-  if (!ddmmyy) return '';
-  const parts = ddmmyy.split('/');
-  if (parts.length < 2) return ddmmyy;
-  const months = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
-  const dd = parseInt(parts[0], 10);
-  const mm = parseInt(parts[1], 10);
-  const yy = parts[2] ? (parseInt(parts[2], 10) + 2000) : new Date().getFullYear();
-  return `${dd} ${months[mm - 1]} ${yy}`;
-}
-
-
-// Approved invitation text, identical to the registration form (public/guest.html)
-const inviteBlock1 = name =>
-  `Группа ${name} приглашает вас на утреннюю бизнес-встречу!\n\n` +
-  `На встрече примут участие более 30 владельцев бизнеса, и у вас будет возможность представить свой бизнес с целью создания связей и активного сотрудничества.`;
-const INVITE_BLOCK_2 =
-  `Вас ждёт:\n` +
-  `✅ Личное представление\n` +
-  `✅ Бизнес-лекция от нашего спикера\n` +
-  `✅ Бизнес-завтрак`;
-
-function meetingLocationLine(settings) {
-  return (settings.meeting_type || 'offline') === 'zoom'
-    ? `💻 Встреча пройдёт онлайн в Zoom\n🔗 ${settings.meeting_zoom_url || ''}`
-    : `📍 ${settings.meeting_location || ''}`;
-}
-
-function speakerLine(presenter) {
-  return (presenter && presenter.member_name)
-    ? `\n🎤 Спикер встречи: ${presenter.member_name}${presenter.member_profession ? ' — ' + presenter.member_profession : ''}`
-    : '';
-}
-
-function confirmationPlaceBlock(settings) {
-  if ((settings.meeting_type || 'offline') === 'zoom') {
-    return `💻 Встреча пройдёт онлайн в Zoom` + (settings.meeting_zoom_url ? `\n🔗 ${settings.meeting_zoom_url}` : '');
-  }
-  const lines = [];
-  if (settings.meeting_location) lines.push(`📍 ${settings.meeting_location}`);
-  if (settings.meeting_waze_url) lines.push(`🗺️ Навигатор:\n${settings.meeting_waze_url}`);
-  return lines.join('\n');
-}
-
-function buildConfirmationMessage(guest, settings) {
-  const place = confirmationPlaceBlock(settings);
-  return `Здравствуйте, ${whatsapp.getFirstName(guest.name)}! 👋\n\n` +
-    `Напоминаем, что вы приглашены на встречу ${settings.group_name || 'BNI'} 🤝\n\n` +
-    `Пожалуйста, подтвердите участие:\n` +
-    `✅ ${PUBLIC_BASE}/confirm?id=${guest.id}&group=${encodeURIComponent(settings.group_slug || '')}\n\n` +
-    (place ? `${place}\n\n` : '') +
-    `${settings.group_name || 'BNI'}`;
-}
-
-// BNI Connect letter, message 2 for the inviting member: the invitation, ready to forward to the guest as is
-// (no service text inside). The link carries the guest's one-time form token (prefill + consent).
-function buildMailInviteMessage({ name, meetingDate, token }, settings) {
-  const first = name && whatsapp.getFirstName(name);
-  const place = confirmationPlaceBlock(settings);
-  return `Здравствуйте${first ? ', ' + first : ''}! 👋\n\n` +
-    `Вас пригласили на встречу ${settings.group_name || 'BNI'}:\n` +
-    `📅 ${meetingWhen(meetingDate, settings.meeting_time)}\n\n` +
-    (place ? `${place}\n\n` : '') +
-    `Пожалуйста, зарегистрируйтесь по ссылке:\n` +
-    `✅ ${PUBLIC_BASE}/guest?group=${encodeURIComponent(settings.group_slug || '')}${token ? '&p=' + token : ''}\n\n` +
-    `${settings.group_name || 'BNI'}`;
-}
-
-// BNI Connect letter, message 1 for the inviting member: "you registered guest X for <date>"
-function buildMailNotice({ memberName, guestName, meetingDate }, settings) {
-  return `Здравствуйте${memberName ? ', ' + memberName : ''}! 👋\n\n` +
-    `Вы записали в BNI Connect гостя: ${guestName || '—'}.\n` +
-    `📅 Встреча: ${meetingWhen(meetingDate, settings.meeting_time)}\n\n` +
-    `Следующим сообщением — приглашение для гостя. Перешлите его гостю как есть 👇`;
-}
-
-function buildGuestGuideMessage(guest, name = 'BNI') {
-  return [
-    '📋 ПАМЯТКА ДЛЯ ГОСТЕЙ',
-    '',
-    'Вы у нас в гостях. Что будет на встрече?',
-    '',
-    'Мы рады видеть вас на встрече BNI. Вот короткий путеводитель, чтобы вы заранее знали, что будет происходить.',
-    '',
-    '1️⃣ До начала встречи',
-    'Будет время познакомиться и пообщаться с участниками и гостями. Если вы никого не знаете — не страшно. Наша команда гостеприимства подскажет, с кем вам может быть полезно познакомиться, и поможет представиться.',
-    '',
-    '2️⃣ Во время встречи',
-    'Каждый участник коротко расскажет о себе и своём бизнесе. Не пытайтесь запомнить всех: после встречи мы пришлём вам каталог участников с контактами. Просто отметьте тех, с кем вам хотелось бы поговорить подробнее.',
-    '',
-    '3️⃣ Ваши 30 секунд',
-    'Гостям тоже дадут слово. Заранее подготовьте короткое представление:',
-    '- Как вас зовут',
-    '- Чем вы занимаетесь',
-    '- Кому помогаете',
-    '- С каким запросом к вам обращаться',
-    '',
-    'Например: «Меня зовут Анна, я семейный фотограф. Я снимаю семьи, пары и детей — не постановочно, а так, чтобы на фотографиях оставались живые эмоции. Ко мне часто приходят люди, которые говорят: "Я вообще не умею позировать" — и моя задача сделать так, чтобы им было легко и комфортно перед камерой. Сейчас мне особенно интересны знакомства с семьями, которые планируют семейную съёмку, день рождения или другое важное событие. Если среди ваших знакомых есть такие люди, буду рада знакомству».',
-    '',
-    'Подсказка: можно записать текст в телефон и прочитать с экрана — это совершенно нормально. И главное — не волнуйтесь. Мы сделаем всё, чтобы вам было комфортно.',
-    '',
-    '4️⃣ После встречи',
-    'Подойдите к участникам, которые вас заинтересовали, познакомьтесь и обменяйтесь контактами. А если хочется поговорить подробнее — договоритесь о встрече 1:1, чтобы спокойно узнать больше о бизнесе друг друга.',
-    '',
-    `Команда ${name}`,
-  ].join('\n');
-}
-
-// ─── Message variants (anti-spam) ─────────────────────────────────────────────
-
-function pickVariant(arr) {
-  return arr[Math.floor(Math.random() * arr.length)];
-}
-
-const VOTING_VARIANTS = [
-  (name, link, org) => `${name}, спасибо что были на встрече ${org}! 🙏\nПроголосуйте пожалуйста:\n${link}`,
-  (name, link) => `Шалом, ${name}! 👋 Ваш голос важен — голосование BNI открыто:\n${link}`,
-  (name, link) => `${name}, встреча прошла отлично! 🎯 Ваш голос решает:\n${link}`,
-  (name, link, org) => `Привет, ${name}! Поддержите лучшего участника ${org} 🏆\n${link}`,
-  (name, link) => `${name}, один клик — ваш голос засчитан ✅\nГолосование:\n${link}`,
-  (name, link, org) => `Дорогой(ая) ${name}, голосование ${org} ждёт вас! 🗳️\n${link}`,
-  (name, link) => `${name}, спасибо за визит! Выберите лучшего участника 🌟\n${link}`,
-];
-
-const CONTACTS_VARIANTS = [
-  (name, contacts, org) => `${name}, вот контакты участников группы ${org}:\n\n${contacts}\n\nБудем рады видеть вас снова! 🤝`,
-  (name, contacts) => `Шалом, ${name}! 👋 Контакты наших специалистов BNI:\n\n${contacts}`,
-  (name, contacts, org) => `${name}, спасибо за визит в ${org}! 🙌\nПолезные контакты:\n\n${contacts}`,
-  (name, contacts) => `Привет, ${name}! Держите контакты группы BNI 📇\n\n${contacts}`,
-  (name, contacts) => `${name}, рады были познакомиться! Контакты BNI:\n\n${contacts}`,
-];
 
 // ─── Middleware ───────────────────────────────────────────────────────────────
 
@@ -325,7 +179,7 @@ const loginGroup = body => {
 const PAUSE_SCALE = Number(process.env.PASSWORD_PAUSE_SCALE ?? 1);
 const scaled = ([a, b]) => [Math.round(a * PAUSE_SCALE), Math.round(b * PAUSE_SCALE)];
 const passwordMailer = require('./services/passwordMailer').createPasswordMailer({
-  dbm: db, groups, mauth, baseUrl: PUBLIC_BASE,
+  dbm: db, groups, mauth, messages, baseUrl: PUBLIC_BASE,
   wa: gid => { const g = groups.getGroup(gid); return whatsapp.forSession(g && g.waha_session); },   // the group's own session, even while it is in setup
   testPhone: () => process.env.MAIL_INTAKE_TEST_PHONE || '',
   pauses: { message: scaled([10_000, 50_000]), batch: scaled([300_000, 600_000]) },
@@ -633,35 +487,9 @@ app.post('/api/register', async (req, res) => {
 
   // 3. WhatsApp — different message for substitutions
   const settings  = settingsFor(gid);
-  const regLocation = settings.meeting_location || '';
-
   // Lookup presenter for this meeting date
   const presenter = db.getPresentationByDate(meetingDate, gid);
-  const presenterLine = (presenter && presenter.member_name)
-    ? `\n\n🎤 На встрече выступит:\n${presenter.member_name}${presenter.member_profession ? ' — ' + presenter.member_profession : ''}`
-    : '';
-
-  let waText;
-  if (isSub) {
-    waText =
-      `Шалом, ${firstName}! 👋\n\n` +
-      `Вы зарегистрированы как замена на встречу ${settings.group_name} 🤝\n\n` +
-      `${inviteBlock1(settings.group_name)}\n\n${INVITE_BLOCK_2}\n\n` +
-      `📅 ${meetingWhen(meetingDate, settings.meeting_time)}\n` +
-      `📍 ${regLocation}${presenterLine}\n\n` +
-      `🗺️ Навигатор:\n${settings.meeting_waze_url || ''}\n\n` +
-      `Спасибо, что поддерживаете группу! 🙌`;
-  } else {
-    waText =
-      `Шалом, ${firstName}! 👋\n\n` +
-      `Вы зарегистрированы на встречу ${settings.group_name} 🤝\n\n` +
-      `${inviteBlock1(settings.group_name)}\n\n${INVITE_BLOCK_2}\n\n` +
-      `📅 ${meetingWhen(meetingDate, settings.meeting_time)}\n` +
-      `📍 ${regLocation}${presenterLine}\n\n` +
-      paymentBlock(gid) +
-      `🗺️ Навигатор:\n${settings.meeting_waze_url || ''}\n\n` +
-      `До встречи! 🙌`;
-  }
+  const waText = messages.registration(gid, { guestName: name, isSub, meetingDate, presenter });   // null = the group switched this message off
 
   // Helper: resolve presenter photo path
   function presenterPhotoPath(p) {
@@ -670,7 +498,7 @@ app.post('/api/register', async (req, res) => {
     return fs.existsSync(fp) ? fp : null;
   }
 
-  waFor(gid).sendToGuest(msgGuest, waText)
+  if (waText) waFor(gid).sendToGuest(msgGuest, waText)
     .then(async () => {
       db.markWaSent(id);
       const photoPath = presenterPhotoPath(presenter);
@@ -684,8 +512,8 @@ app.post('/api/register', async (req, res) => {
 
   // If confirmation blast already ran for this meeting, send confirmation WA to this new guest
   if (settings.confirmation_round1_for === meetingDate || settings.confirmation_round2_for === meetingDate) {
-    const confirmMsg = buildConfirmationMessage({ id, name }, settings);
-    setTimeout(() => {
+    const confirmMsg = messages.confirmation(gid, { id, name }, meetingDate);
+    if (confirmMsg) setTimeout(() => {
       waFor(gid).sendToGuest(msgGuest, confirmMsg)
         .then(() => db.markWaSent(id))
         .catch(err => console.error('[WhatsApp] late-reg confirm failed:', err.message));
@@ -741,8 +569,8 @@ function mailIntakeDeps() {
     testPhone: () => process.env.MAIL_INTAKE_TEST_PHONE || '',
     sendSequence: (gid, ...a) => waFor(gid).sendSequence(...a),
     isPast: isMeetingInPast,
-    buildNotice: g => buildMailNotice(g, settingsFor(g.groupId)),
-    buildInvite: g => buildMailInviteMessage(g, settingsFor(g.groupId)),
+    buildNotice: g => messages.mailNotice(g.groupId, g),          // null when the group switched the message off
+    buildInvite: g => messages.mailInvite(g.groupId, g),
   };
 }
 
@@ -900,11 +728,13 @@ app.post('/api/guests/:id/confirm', (req, res) => {
   } else {
     db.markConfirmed(guest.id);
     if (guest.wa_enabled && guest.phone && db.claimGuideSent(guest.id)) {
-      waFor(guest.group_id).sendToGuest(guest, buildGuestGuideMessage(guest, groupName(guest.group_id)))
+      const guideText = messages.guide(guest.group_id, guest);
+      if (guideText) waFor(guest.group_id).sendToGuest(guest, guideText)
         .catch(err => {
           console.error('[GuestGuide] send failed:', err.message);
           db.releaseGuideSent(guest.id);
         });
+      else db.releaseGuideSent(guest.id);
     }
   }
   res.json({ success: true, confirmed: status });
@@ -1024,6 +854,85 @@ const ownerOnly = (req, res, next) => { const id = auth.identify(req); return id
 app.post('/api/passwords/send', ownerOnly, async (req, res) => passwordReply(res, await passwordMailer.start(req.groupId)));
 app.get('/api/passwords/status', ownerOnly, (req, res) => res.json(passwordMailer.status(req.groupId)));
 app.post('/api/members/:id/password/send', ownerOnly, async (req, res) => passwordReply(res, await passwordMailer.sendNew(req.groupId, Number(req.params.id))));
+
+// ─── Messages (task 19): the templates of the group and the schedule of its automatic mailings ───
+// Admin of the group edits; a member only reads (the write gate above answers 403); the owner edits any group (X-Group-Id).
+const msgSched = require('./services/messageSchedule');
+const messageDefaults = require('./services/messageDefaults');
+const staffMemberId = req => { const id = auth.identify(req); return id && id.memberId ? id.memberId : null; };
+const problem = (res, out) => res.status(out.code || 400).json({ error: out.error, problem: out.problem || null });
+
+app.get('/api/messages', (req, res) => {
+  const g = groups.getGroup(req.groupId);
+  res.json({ language: g.default_language, templates: messages.list(req.groupId) });
+});
+app.get('/api/messages/:key', (req, res) => {
+  const d = messages.detail(req.groupId, req.params.key);
+  if (!d) return res.status(404).json({ error: 'unknown message' });
+  res.json({ ...d, preview: messages.preview(req.groupId, req.params.key).text || '' });
+});
+app.put('/api/messages/:key', (req, res) => {
+  const out = messages.save(req.groupId, req.params.key, { body: (req.body || {}).body, enabled: (req.body || {}).enabled }, staffMemberId(req));
+  if (out.error) return problem(res, out);
+  res.json({ success: true });
+});
+app.post('/api/messages/:key/reset', (req, res) => {
+  const out = messages.reset(req.groupId, req.params.key, staffMemberId(req));
+  if (out.error) return problem(res, out);
+  res.json(out);
+});
+app.post('/api/messages/:key/preview', (req, res) => {
+  const out = messages.preview(req.groupId, req.params.key, (req.body || {}).body);
+  if (out.error) return problem(res, out);
+  res.json(out);
+});
+// "Send a test to myself": the text of the editor (or the saved one) goes to the phone of the signed-in admin through the group's
+// WhatsApp session, with the marker TEST in front. The owner (no member card) uses MAIL_INTAKE_TEST_PHONE.
+app.post('/api/messages/:key/test', async (req, res) => {
+  const gid = req.groupId;
+  const mid = staffMemberId(req);
+  const phone = mid ? (mauth.getMember(mid) || {}).phone : (process.env.MAIL_INTAKE_TEST_PHONE || '');
+  if (!phone) return res.status(400).json({ error: 'no phone to send the test to' });
+  const out = messages.testText(gid, req.params.key, (req.body || {}).body);
+  if (out.error) return problem(res, out);
+  const wa = whatsapp.forSession((groups.getGroup(gid) || {}).waha_session);
+  let st; try { st = await wa.getSessionStatus(); } catch { st = 'UNAVAILABLE'; }
+  if (st !== 'WORKING') return res.status(409).json({ error: 'whatsapp_not_working', status: st });
+  const testText = out.text;
+  try { await wa.sendMessage(phone, testText); } catch (err) { return res.status(502).json({ error: `send failed: ${String(err.message).slice(0, 120)}` }); }
+  res.json({ success: true });
+});
+
+const scheduleView = gid => {
+  const g = groups.getGroup(gid);
+  const now = new Date();
+  const lastRun = Object.fromEntries(scheduleStore.runs(gid, 200).reverse().map(r => [r.job_key, r]));
+  return scheduleStore.rows(gid).map(r => {
+    const def = messageDefaults.SCHEDULE[r.job_key] || {};
+    const nf = r.enabled ? msgSched.nextFire(r, g, now) : null;
+    return { job_key: r.job_key, msg: def.msg, guest: !!def.guest, enabled: !!r.enabled, kind: r.kind, days_before: r.days_before, time: r.time, after_minutes: r.after_minutes,
+      next: nf ? { at: nf.at.toISOString(), text: msgSched.describe(nf.at, g, g.default_language), meeting_date: nf.meetingDate } : null,
+      last_run: lastRun[r.job_key] ? { meeting_date: lastRun[r.job_key].meeting_date, started_at: lastRun[r.job_key].started_at, result: lastRun[r.job_key].result } : null };
+  }).sort((a, b) => Object.keys(messageDefaults.SCHEDULE).indexOf(a.job_key) - Object.keys(messageDefaults.SCHEDULE).indexOf(b.job_key));
+};
+app.get('/api/schedule', (req, res) => {
+  messages.seed(req.groupId);
+  const g = groups.getGroup(req.groupId);
+  res.json({ timezone: g.timezone, meeting_weekday: g.meeting_weekday, meeting_time: g.meeting_time, jobs: scheduleView(req.groupId) });
+});
+app.put('/api/schedule/:job', (req, res) => {
+  const gid = req.groupId; const job = req.params.job;
+  messages.seed(gid);
+  const cur = scheduleStore.get(gid, job);
+  if (!cur) return res.status(404).json({ error: 'unknown mailing' });
+  const b = req.body || {};
+  const next = { enabled: b.enabled === undefined ? cur.enabled : (b.enabled ? 1 : 0), kind: b.kind ?? cur.kind, days_before: b.days_before ?? cur.days_before,
+    time: b.time ?? cur.time, after_minutes: b.after_minutes ?? cur.after_minutes };
+  const bad = msgSched.validateRule(job, next, groups.getGroup(gid));
+  if (bad) return res.status(400).json({ error: bad.message, code: bad.code });
+  scheduleStore.save(gid, job, next, staffMemberId(req));
+  res.json({ success: true, job: scheduleView(gid).find(j => j.job_key === job) });
+});
 
 app.get('/api/guests/active-count', (req, res) => {
   const next  = meetingDateFor(req.groupId);
@@ -1189,10 +1098,8 @@ app.post('/api/members/:id/wish-birthday', async (req, res) => {
   if (!member)        return res.status(404).json({ error: 'Участник не найден' });
   if (!member.phone)  return res.status(400).json({ error: 'Нет номера телефона' });
 
-  const msg =
-    `🎂 С Днём рождения, ${member.name.split(' ')[0]}!\n\n` +
-    `Вся группа ${groupName(member.group_id)} поздравляет вас с праздником! 🎉\n` +
-    `Желаем процветания бизнесу и здоровья! 🥂`;
+  const msg = messages.birthday(member.group_id, member);
+  if (!msg) return res.status(409).json({ error: 'Сообщение выключено в настройках группы' });
 
   try {
     await waFor(member.group_id).sendMessage(member.phone, msg);
@@ -1259,19 +1166,18 @@ app.post('/api/voting/open', (req, res) => {
   db.deleteVotesByDate(meetingDate, gid);
   res.json({ success: true });
 
-  const votingUrl = groupLink(gid, '/voting');
-  const votingMsg = `🗳️ Голосование открыто!\n\nВыберите лучшую презентацию встречи ${groupName(gid)}:\n${votingUrl}`;
+  const votingMsg = messages.votingOpenGuest(gid);
 
   const guestsForVoting = db.getGuestsByDate(meetingDate, gid).filter(g => g.wa_enabled === 1 && g.waSent === 1);
-  if (guestsForVoting.length) {
+  if (votingMsg && guestsForVoting.length) {
     waFor(gid).sendWithDelay(guestsForVoting, () => votingMsg)
       .catch(err => console.error('[Voting/open] individual notify failed:', err.message));
   }
 
   const chatId = (groups.getGroup(gid) || {}).whatsapp_chat_id || '';
-  if (chatId) {
-    waFor(gid).sendGroupMessage(chatId,
-      `🗳️ *Голосование открыто!*\n\nВыберите лучшую презентацию встречи ${groupName(gid)}:\n${votingUrl}`
+  const groupMsg = messages.votingOpenGroup(gid);
+  if (chatId && groupMsg) {
+    waFor(gid).sendGroupMessage(chatId, groupMsg
     ).catch(err => console.error('[Voting/open] group notify failed:', err.message));
   }
 });
@@ -1298,15 +1204,15 @@ app.post('/api/send-voting', async (req, res) => {
     return res.status(400).json({ error: 'date и votingLink обязательны' });
   }
 
+  if (!messages.hasVariant(req.groupId, 'voting')) return res.status(409).json({ error: 'Сообщения выключены в настройках группы' });
   const guests  = db.getGuestsByDate(date, req.groupId).filter(g => g.wa_enabled === 1);
   const chatId  = (groups.getGroup(req.groupId) || {}).whatsapp_chat_id || '';
 
   res.json({ success: true, total: guests.length, groupSent: !!chatId, message: 'Рассылка запущена' });
 
   // Individual messages to guests (random variant per message)
-  waFor(req.groupId).sendWithDelay(guests, g =>
-    pickVariant(VOTING_VARIANTS)(whatsapp.getFirstName(g.name), votingLink, groupName(req.groupId))
-  ).catch(err => console.error('[Broadcast] send-voting guests error:', err.message));
+  waFor(req.groupId).sendWithDelay(guests, g => messages.votingBroadcast(req.groupId, g, votingLink) || '')
+  .catch(err => console.error('[Broadcast] send-voting guests error:', err.message));
 });
 
 app.post('/api/send-contacts', async (req, res) => {
@@ -1315,18 +1221,19 @@ app.post('/api/send-contacts', async (req, res) => {
     return res.status(400).json({ error: 'date и contactsText обязательны' });
   }
 
+  if (!messages.hasVariant(req.groupId, 'contacts')) return res.status(409).json({ error: 'Сообщения выключены в настройках группы' });
   const guests = db.getGuestsByDate(date, req.groupId).filter(g => g.wa_enabled !== 0);
   res.json({ success: true, total: guests.length, message: 'Рассылка запущена' });
 
-  waFor(req.groupId).broadcast(guests, g =>
-    pickVariant(CONTACTS_VARIANTS)((g.name || '').split(' ')[0], contactsText, groupName(req.groupId))
-  ).catch(err => console.error('[Broadcast] send-contacts error:', err.message));
+  waFor(req.groupId).broadcast(guests, g => messages.contactsBroadcast(req.groupId, g, contactsText) || '')
+  .catch(err => console.error('[Broadcast] send-contacts error:', err.message));
 });
 
 app.post('/api/whatsapp/send-catalog', async (req, res) => {
   const { meeting_date } = req.body;
   if (!meeting_date) return res.status(400).json({ error: 'meeting_date обязателен' });
 
+  if (!messages.isEnabled(req.groupId, 'catalog')) return res.status(409).json({ error: 'Сообщение выключено в настройках группы' });
   const guests = db.getGuestsByDate(meeting_date, req.groupId).filter(g => g.wa_enabled !== 0);
   res.json({ sent: guests.length });
 
@@ -1339,12 +1246,12 @@ app.post('/api/whatsapp/send-confirmations', async (req, res) => {
   if (!meeting_date) return res.status(400).json({ error: 'meeting_date обязателен' });
 
   const guests = db.getGuestsByDate(meeting_date, req.groupId).filter(g => g.wa_enabled === 1 && !g.confirmed);
-  const settings = settingsFor(req.groupId);
+  if (!messages.isEnabled(req.groupId, 'confirmation')) return res.status(409).json({ error: 'Сообщение выключено в настройках группы' });
   db.setGroupSetting(req.groupId, 'confirmation_sent_for', meeting_date);
   db.setGroupSetting(req.groupId, 'confirmation_round1_for', meeting_date); // manual send enables the 30-second confirmation for late registrations
   res.json({ sent: guests.length });
 
-  waFor(req.groupId).sendWithDelay(guests, g => buildConfirmationMessage(g, settings))
+  waFor(req.groupId).sendWithDelay(guests, g => messages.confirmation(req.groupId, g, meeting_date))
     .then(r => {
       console.log(`[Confirmations] Done: ${r.sent} sent, ${r.failed} failed`);
     })
@@ -1605,8 +1512,9 @@ app.delete('/api/meeting-stats/:id', adminAuth, (req, res) => {
 });
 
 // ─── Background jobs: one scheduler, every group in its own time zone ─────────
-// A job is due relative to the group's meeting weekday (Monday group: waves on Thursday 10:00 and Sunday 18:00,
-// the unconfirmed list an hour after each wave, the catalog on the meeting day 10:00) plus a daily birthday job.
+// When a job runs is the group's own rule (table group_schedule, defaults in services/messageDefaults.js: for a Monday
+// group waves on Thursday 10:00 and Sunday 18:00, the unconfirmed list an hour after each wave, the catalog on the meeting
+// day 10:00, birthdays every day 09:00). job_runs keeps one run per job and meeting: a restart never repeats a mailing.
 // Each group has its own WAHA session, notify recipient and state (group_settings); a failure in one group is
 // caught inside its job, logged with the group id, and the other groups carry on.
 
@@ -1620,11 +1528,12 @@ const todayIn = gid => {
 function wavesFor(gid) {
   if (!wavesCache.has(gid)) {
     wavesCache.set(gid, require('./services/confirmationWaves').createWaves({
-      db, whatsapp: waFor(gid), buildConfirmationMessage, getTodayStr: () => todayIn(gid), formatMeetingDate,
+      db, whatsapp: waFor(gid), getTodayStr: () => todayIn(gid),
+      buildConfirmation: (g, meetingDate) => messages.confirmation(gid, g, meetingDate),
+      buildUnconfirmed: (round, data) => messages.unconfirmed(gid, round, data),
+      isEnabled: key => messages.isEnabled(gid, key),
       getNextMeeting: () => meetingDateFor(gid),
       groupId: gid,
-      getSettings: () => settingsFor(gid),
-      getGroupName: () => groupName(gid),
       getNotifyPhone: () => groups.unconfirmedNotifyPhone(gid), // head of the notifying position; the group's own setting as fallback
     }));
   }
@@ -1635,10 +1544,8 @@ function catalogFor(gid) {
     catalogCache.set(gid, require('./services/catalogBroadcast').createCatalog({
       db, whatsapp: waFor(gid), getTodayStr: () => todayIn(gid), groupId: gid,
       getSessionStatus: () => waFor(gid).getSessionStatus(),
-      getMessageOptions: () => {
-        const g = groups.getGroup(gid) || {};
-        return { groupName: g.name, catalogUrl: groupLink(gid, '/members-catalog'), facebookUrl: g.facebook_url };
-      },
+      buildText: guest => messages.catalog(gid, guest),
+      isEnabled: () => messages.isEnabled(gid, 'catalog'),
     }));
   }
   return catalogCache.get(gid);
@@ -1654,10 +1561,8 @@ function checkBirthdaysForGroup(group) {
   const members = db.getMembersBirthday(todayStr, group.id);
   for (const member of members) {
     if (!member.phone) continue;
-    const msg =
-      `🎂 С Днём рождения, ${member.name.split(' ')[0]}!\n\n` +
-      `Вся группа ${group.name} поздравляет вас с праздником! 🎉\n` +
-      `Желаем процветания бизнесу и здоровья! 🥂`;
+    const msg = messages.birthday(group.id, member);
+    if (!msg) continue;                                   // the group switched the message off
     waFor(group.id).sendMessage(member.phone, msg)
       .then(() => console.log(`[Birthday] group ${group.id}: sent to ${member.name}`))
       .catch(err => console.error(`[Birthday] group ${group.id}: failed for ${member.name}:`, err.message));
@@ -1668,14 +1573,16 @@ function zonedToday(tz) { const { y, m, d } = groupsService.zonedParts(new Date(
 
 const scheduler = require('./services/groupScheduler').createGroupScheduler({
   listGroups: () => groups.listGroups(),
-  jobs: [
-    { name: 'confirmation-wave-1',   offsetDays: 3, time: '10:00', run: g => wavesFor(g.id).runConfirmationWave(1) },
-    { name: 'unconfirmed-list-1',    offsetDays: 3, time: '11:00', run: g => wavesFor(g.id).sendUnconfirmedList(1) },
-    { name: 'confirmation-wave-2',   offsetDays: 6, time: '18:00', run: g => wavesFor(g.id).runConfirmationWave(2) },
-    { name: 'unconfirmed-list-2',    offsetDays: 6, time: '19:00', run: g => wavesFor(g.id).sendUnconfirmedList(2) },
-    { name: 'members-catalog',       offsetDays: 0, time: '10:00', run: g => catalogFor(g.id).runMeetingDayCron() },
-    { name: 'birthdays',             daily: true,   time: '09:00', run: g => checkBirthdaysForGroup(g) },
-  ],
+  getRules: gid => { messages.seed(gid); return scheduleStore.rows(gid); },       // the schedule of the group (tab "Сообщения" > "Расписание")
+  store: scheduleStore,                                                            // journal job_runs: one run per job and meeting
+  jobs: {
+    'confirmation-wave-1': g => wavesFor(g.id).runConfirmationWave(1),
+    'unconfirmed-list-1':  g => wavesFor(g.id).sendUnconfirmedList(1),
+    'confirmation-wave-2': g => wavesFor(g.id).runConfirmationWave(2),
+    'unconfirmed-list-2':  g => wavesFor(g.id).sendUnconfirmedList(2),
+    'members-catalog':     g => catalogFor(g.id).runMeetingDayCron(),
+    'birthdays':           g => checkBirthdaysForGroup(g),
+  },
   log: m => console.log(m),
   logError: m => console.error(m),
 });

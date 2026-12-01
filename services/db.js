@@ -1051,6 +1051,27 @@ db.exec(`
     group_id INTEGER REFERENCES groups(id), imported_at TEXT NOT NULL
   );
 `);
+// Task 19: message templates, schedule of the automatic mailings and the journal of their runs (all per group).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS message_templates (
+    group_id INTEGER NOT NULL, key TEXT NOT NULL, body TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL DEFAULT '', updated_by_member_id INTEGER,
+    PRIMARY KEY (group_id, key)
+  );
+  CREATE TABLE IF NOT EXISTS group_schedule (
+    group_id INTEGER NOT NULL, job_key TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+    kind TEXT NOT NULL, days_before INTEGER, time TEXT, after_minutes INTEGER,
+    updated_at TEXT NOT NULL DEFAULT '', updated_by_member_id INTEGER,
+    PRIMARY KEY (group_id, job_key)
+  );
+  CREATE TABLE IF NOT EXISTS job_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER NOT NULL, job_key TEXT NOT NULL, meeting_date TEXT NOT NULL,
+    started_at TEXT NOT NULL, finished_at TEXT, result TEXT,
+    UNIQUE (group_id, job_key, meeting_date)
+  );
+`);
+// Every group (also the ones that existed before) has its templates and schedule; only the MISSING rows are added, nothing is overwritten.
+for (const g of db.prepare('SELECT id, default_language FROM groups').all()) require('./messages').seedGroup(db, g.id, g.default_language);
 const getFlag = key => { const r = db.prepare('SELECT value FROM platform_flags WHERE key = ?').get(key); return r ? r.value : ''; };
 const setFlag = (key, value) => db.prepare('INSERT INTO platform_flags (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
 // A deactivated member loses the password (a re-activated one gets a new one): no stale secrets, no unique-index clashes.

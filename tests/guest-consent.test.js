@@ -115,12 +115,13 @@ test('whatsapp layer: sendToGuest / sendImageToGuest / sendWithDelay / broadcast
   assert.equal(wa.hasConsent({ consent_at: null }), false);
 });
 
+// (task 19: plus "send myself a test" of the Messages tab: the text goes to the phone of the signed-in admin)
 test('no code path sends to a guest by raw phone: the only direct sendMessage calls go to members or the notify phone', () => {
   const files = ['server.js', 'services/confirmationWaves.js', 'services/catalogBroadcast.js', 'services/mailIntake.js'];
   const bad = [];
   for (const f of files) {
     fs.readFileSync(path.join(ROOT, f), 'utf8').split('\n').forEach((l, i) => {
-      if (/\.sendMessage\(|\.sendImage\(/.test(l) && !/member\.phone|sendMessage\(phone, text\)/.test(l)) bad.push(`${f}:${i + 1}: ${l.trim()}`);
+      if (/\.sendMessage\(|\.sendImage\(/.test(l) && !/member\.phone|sendMessage\(phone, text\)|sendMessage\(phone, testText\)/.test(l)) bad.push(`${f}:${i + 1}: ${l.trim()}`);
     });
   }
   assert.deepEqual(bad, []);

@@ -205,12 +205,14 @@ test('scheduler: each group in its own time zone; a failing group does not stop 
   ];
   const ran = []; const errors = [];
   let now = new Date('2026-11-26T08:00:00Z'); // Thu 10:00 Jerusalem, Thu 03:00 New York, Thu 08:00 UTC
+  const rules = [{ job_key: 'wave', enabled: 1, kind: 'before', days_before: 4, time: '10:00' }, { job_key: 'daily', enabled: 1, kind: 'daily', time: '08:00' }];
   const sched = createGroupScheduler({
-    listGroups: () => gs, now: () => now, log: () => {}, logError: m => errors.push(m),
-    jobs: [
-      { name: 'wave', offsetDays: 3, time: '10:00', run: g => { if (g.id === 1) throw new Error('no WhatsApp session'); ran.push(['wave', g.id]); } },
-      { name: 'daily', daily: true, time: '08:00', run: g => { ran.push(['daily', g.id]); } },
-    ],
+    listGroups: () => gs, now: () => now, log: () => {}, logError: m => errors.push(m), getRules: () => rules,
+    store: (() => { const seen = new Set(); return { claim: (g, j, d) => { const k = `${g}|${j}|${d}`; if (seen.has(k)) return false; seen.add(k); return true; }, finish: () => {} }; })(),
+    jobs: {
+      wave: g => { if (g.id === 1) throw new Error('no WhatsApp session'); ran.push(['wave', g.id]); },
+      daily: g => { ran.push(['daily', g.id]); },
+    },
   });
   await sched.tick();
   assert.deepEqual(ran, [['daily', 3]]);         // group 3 has no weekday (daily jobs only); group 2 is not due yet

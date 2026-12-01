@@ -1,0 +1,483 @@
+'use strict';
+
+// THE ONLY PLACE WITH MESSAGE TEXTS (task 19). Everything the system sends over WhatsApp is a template of the group
+// (table message_templates); this file holds the standard templates that a new group starts with, plus the description of every
+// message (who gets it, when, which placeholders it may use) and the default schedule of the automatic mailings.
+//
+//  - `ru` is the set of group 1: it is the text that used to be in the code, character for character, with the group's data
+//    replaced by placeholders (tests/messages.test.js compares the rendering with a frozen copy of the old code).
+//  - `he` is a DRAFT for new Hebrew groups. It has NOT been reviewed: see docs/he-review.md ("requires the owner's review").
+//  - Groups in another language start with the Russian set until the owner decides otherwise.
+//
+// Template syntax (rendered by services/messages.js, one function):
+//   {name}            placeholder. A line that contains an empty placeholder is removed whole.
+//   [[ ... ]]         optional section: kept only when every placeholder inside is non-empty (nested sections allowed).
+//   [[zoom: ... ]]    section only for a Zoom meeting;   [[offline: ... ]]  only for an in-person meeting.
+
+const TEMPLATES = {
+  ru: {
+    guest_registration: `Шалом, {guest_first_name}! 👋
+
+Вы зарегистрированы на встречу {group_name} 🤝
+
+Группа {group_name} приглашает вас на утреннюю бизнес-встречу!
+
+На встрече примут участие более 30 владельцев бизнеса, и у вас будет возможность представить свой бизнес с целью создания связей и активного сотрудничества.
+
+Вас ждёт:
+✅ Личное представление
+✅ Бизнес-лекция от нашего спикера
+✅ Бизнес-завтрак
+
+📅 {meeting_weekday}, {meeting_date}[[ в {meeting_time}]]
+📍 {address}[[
+
+🎤 На встрече выступит:
+{speaker}]]
+
+[[💳 Оплата участия[[ ({payment_amount}₪)]]:
+{payment_url}
+
+]]🗺️ Навигатор:
+{waze_url}
+
+До встречи! 🙌`,
+    guest_registration_sub: `Шалом, {guest_first_name}! 👋
+
+Вы зарегистрированы как замена на встречу {group_name} 🤝
+
+Группа {group_name} приглашает вас на утреннюю бизнес-встречу!
+
+На встрече примут участие более 30 владельцев бизнеса, и у вас будет возможность представить свой бизнес с целью создания связей и активного сотрудничества.
+
+Вас ждёт:
+✅ Личное представление
+✅ Бизнес-лекция от нашего спикера
+✅ Бизнес-завтрак
+
+📅 {meeting_weekday}, {meeting_date}[[ в {meeting_time}]]
+📍 {address}[[
+
+🎤 На встрече выступит:
+{speaker}]]
+
+🗺️ Навигатор:
+{waze_url}
+
+Спасибо, что поддерживаете группу! 🙌`,
+    confirmation: `Здравствуйте, {guest_first_name}! 👋
+
+Напоминаем, что вы приглашены на встречу {group_name} 🤝
+
+Пожалуйста, подтвердите участие:
+✅ {confirm_link}
+
+[[zoom:💻 Встреча пройдёт онлайн в Zoom[[
+🔗 {zoom_url}]]
+
+]][[offline:[[📍 {address}
+]][[🗺️ Навигатор:
+{waze_url}
+]]
+]]{group_name}`,
+    mail_notice: `Здравствуйте[[, {inviter_name}]]! 👋
+
+Вы записали в BNI Connect гостя: {guest_name}.
+📅 Встреча: {meeting_weekday}, {meeting_date}[[ в {meeting_time}]]
+
+Следующим сообщением — приглашение для гостя. Перешлите его гостю как есть 👇`,
+    mail_invite: `Здравствуйте[[, {guest_first_name}]]! 👋
+
+Вас пригласили на встречу {group_name}:
+📅 {meeting_weekday}, {meeting_date}[[ в {meeting_time}]]
+
+[[zoom:💻 Встреча пройдёт онлайн в Zoom[[
+🔗 {zoom_url}]]
+
+]][[offline:[[📍 {address}
+]][[🗺️ Навигатор:
+{waze_url}
+]]
+]]Пожалуйста, зарегистрируйтесь по ссылке:
+✅ {form_link}
+
+{group_name}`,
+    guest_guide: `📋 ПАМЯТКА ДЛЯ ГОСТЕЙ
+
+Вы у нас в гостях. Что будет на встрече?
+
+Мы рады видеть вас на встрече BNI. Вот короткий путеводитель, чтобы вы заранее знали, что будет происходить.
+
+1️⃣ До начала встречи
+Будет время познакомиться и пообщаться с участниками и гостями. Если вы никого не знаете — не страшно. Наша команда гостеприимства подскажет, с кем вам может быть полезно познакомиться, и поможет представиться.
+
+2️⃣ Во время встречи
+Каждый участник коротко расскажет о себе и своём бизнесе. Не пытайтесь запомнить всех: после встречи мы пришлём вам каталог участников с контактами. Просто отметьте тех, с кем вам хотелось бы поговорить подробнее.
+
+3️⃣ Ваши 30 секунд
+Гостям тоже дадут слово. Заранее подготовьте короткое представление:
+- Как вас зовут
+- Чем вы занимаетесь
+- Кому помогаете
+- С каким запросом к вам обращаться
+
+Например: «Меня зовут Анна, я семейный фотограф. Я снимаю семьи, пары и детей — не постановочно, а так, чтобы на фотографиях оставались живые эмоции. Ко мне часто приходят люди, которые говорят: "Я вообще не умею позировать" — и моя задача сделать так, чтобы им было легко и комфортно перед камерой. Сейчас мне особенно интересны знакомства с семьями, которые планируют семейную съёмку, день рождения или другое важное событие. Если среди ваших знакомых есть такие люди, буду рада знакомству».
+
+Подсказка: можно записать текст в телефон и прочитать с экрана — это совершенно нормально. И главное — не волнуйтесь. Мы сделаем всё, чтобы вам было комфортно.
+
+4️⃣ После встречи
+Подойдите к участникам, которые вас заинтересовали, познакомьтесь и обменяйтесь контактами. А если хочется поговорить подробнее — договоритесь о встрече 1:1, чтобы спокойно узнать больше о бизнесе друг друга.
+
+Команда {group_name}`,
+    voting_open_guest: `🗳️ Голосование открыто!
+
+Выберите лучшую презентацию встречи {group_name}:
+{vote_link}`,
+    voting_open_group: `🗳️ *Голосование открыто!*
+
+Выберите лучшую презентацию встречи {group_name}:
+{vote_link}`,
+    birthday: `🎂 С Днём рождения, {member_first_name}!
+
+Вся группа {group_name} поздравляет вас с праздником! 🎉
+Желаем процветания бизнесу и здоровья! 🥂`,
+    catalog: `Здравствуйте, {guest_first_name}! 👋
+
+Рады были видеть вас сегодня на встрече {group_name}! 🤝
+
+Надеемся, что помимо приятного общения вы нашли для себя деловой интерес и новые возможности для сотрудничества.
+
+Для вашего удобства — каталог участников группы с профессиями и контактами:
+{catalog_link}
+
+[[Приглашаем вас в нашу группу {group_name} в Facebook:
+{facebook_url}
+
+]]Будем рады видеть вас снова! 😊
+Команда {group_name}`,
+    voting_v1: `{guest_first_name}, спасибо что были на встрече {group_name}! 🙏
+Проголосуйте пожалуйста:
+{vote_link}`,
+    voting_v2: `Шалом, {guest_first_name}! 👋 Ваш голос важен — голосование BNI открыто:
+{vote_link}`,
+    voting_v3: `{guest_first_name}, встреча прошла отлично! 🎯 Ваш голос решает:
+{vote_link}`,
+    voting_v4: `Привет, {guest_first_name}! Поддержите лучшего участника {group_name} 🏆
+{vote_link}`,
+    voting_v5: `{guest_first_name}, один клик — ваш голос засчитан ✅
+Голосование:
+{vote_link}`,
+    voting_v6: `Дорогой(ая) {guest_first_name}, голосование {group_name} ждёт вас! 🗳️
+{vote_link}`,
+    voting_v7: `{guest_first_name}, спасибо за визит! Выберите лучшего участника 🌟
+{vote_link}`,
+    contacts_v1: `{guest_first_name}, вот контакты участников группы {group_name}:
+
+{contacts}
+
+Будем рады видеть вас снова! 🤝`,
+    contacts_v2: `Шалом, {guest_first_name}! 👋 Контакты наших специалистов BNI:
+
+{contacts}`,
+    contacts_v3: `{guest_first_name}, спасибо за визит в {group_name}! 🙌
+Полезные контакты:
+
+{contacts}`,
+    contacts_v4: `Привет, {guest_first_name}! Держите контакты группы BNI 📇
+
+{contacts}`,
+    contacts_v5: `{guest_first_name}, рады были познакомиться! Контакты BNI:
+
+{contacts}`,
+    unconfirmed_list_1: `Добрый день! 👋
+
+Список гостей на встречу {meeting_date}, которые ещё не подтвердили участие ({unconfirmed_count} чел.):
+
+{unconfirmed_list}
+
+{group_name}`,
+    unconfirmed_list_2: `Добрый вечер! 👋
+
+Список гостей на встречу {meeting_date}, которые ещё не подтвердили участие ({unconfirmed_count} чел.):
+
+{unconfirmed_list}
+
+{group_name}`,
+    password_new: `Здравствуйте, {member_name}!
+
+Это система вашей группы {group_name} (BNI). Теперь вход в систему — по личному паролю.
+
+Ваш пароль: {password}
+Группа при входе: {group_name}
+Вход: {login_link}
+
+Никому не пересылайте этот пароль.`,
+    password_forgot: `Здравствуйте, {member_name}!
+
+Это система вашей группы {group_name} (BNI). Теперь вход в систему — по личному паролю.
+
+Ваш пароль: {password}
+Группа при входе: {group_name}
+Вход: {login_link}
+
+Никому не пересылайте этот пароль.`,
+  },
+  he: {
+    guest_registration: `שלום {guest_first_name}! 👋
+
+נרשמת לפגישה של {group_name} 🤝
+
+קבוצת {group_name} מזמינה אותך לפגישת עסקים בוקר!
+
+בפגישה ישתתפו יותר מ-30 בעלי עסקים, ותהיה לך הזדמנות להציג את העסק שלך במטרה ליצור קשרים ושיתופי פעולה.
+
+מה מחכה לך:
+✅ הצגה אישית
+✅ הרצאה עסקית מהדובר שלנו
+✅ ארוחת בוקר עסקית
+
+📅 {meeting_weekday}, {meeting_date}[[ בשעה {meeting_time}]]
+📍 {address}[[
+
+🎤 בפגישה ירצה:
+{speaker}]]
+
+[[💳 תשלום השתתפות[[ ({payment_amount}₪)]]:
+{payment_url}
+
+]]🗺️ ניווט:
+{waze_url}
+
+נתראה בפגישה! 🙌`,
+    guest_registration_sub: `שלום {guest_first_name}! 👋
+
+נרשמת כמחליף לפגישה של {group_name} 🤝
+
+קבוצת {group_name} מזמינה אותך לפגישת עסקים בוקר!
+
+בפגישה ישתתפו יותר מ-30 בעלי עסקים, ותהיה לך הזדמנות להציג את העסק שלך במטרה ליצור קשרים ושיתופי פעולה.
+
+מה מחכה לך:
+✅ הצגה אישית
+✅ הרצאה עסקית מהדובר שלנו
+✅ ארוחת בוקר עסקית
+
+📅 {meeting_weekday}, {meeting_date}[[ בשעה {meeting_time}]]
+📍 {address}[[
+
+🎤 בפגישה ירצה:
+{speaker}]]
+
+🗺️ ניווט:
+{waze_url}
+
+תודה שאתה תומך בקבוצה! 🙌`,
+    confirmation: `שלום {guest_first_name}! 👋
+
+מזכירים שהוזמנת לפגישה של {group_name} 🤝
+
+נא לאשר הגעה:
+✅ {confirm_link}
+
+[[zoom:💻 הפגישה תתקיים אונליין ב-Zoom[[
+🔗 {zoom_url}]]
+
+]][[offline:[[📍 {address}
+]][[🗺️ ניווט:
+{waze_url}
+]]
+]]{group_name}`,
+    mail_notice: `שלום[[ {inviter_name}]]! 👋
+
+רשמת ב-BNI Connect אורח: {guest_name}.
+📅 פגישה: {meeting_weekday}, {meeting_date}[[ בשעה {meeting_time}]]
+
+בהודעה הבאה — ההזמנה לאורח. העבר אותה לאורח כמו שהיא 👇`,
+    mail_invite: `שלום[[ {guest_first_name}]]! 👋
+
+הוזמנת לפגישה של {group_name}:
+📅 {meeting_weekday}, {meeting_date}[[ בשעה {meeting_time}]]
+
+[[zoom:💻 הפגישה תתקיים אונליין ב-Zoom[[
+🔗 {zoom_url}]]
+
+]][[offline:[[📍 {address}
+]][[🗺️ ניווט:
+{waze_url}
+]]
+]]נא להירשם בקישור:
+✅ {form_link}
+
+{group_name}`,
+    guest_guide: `📋 מדריך לאורחים
+
+אתם אצלנו אורחים. מה יקרה בפגישה?
+
+אנחנו שמחים לראות אתכם בפגישת BNI. הנה מדריך קצר כדי שתדעו מראש מה צפוי.
+
+1️⃣ לפני תחילת הפגישה
+יהיה זמן להכיר ולשוחח עם החברים והאורחים. אם אינכם מכירים אף אחד — אין בעיה. צוות האירוח שלנו יעזור לכם להכיר אנשים רלוונטיים ולהציג את עצמכם.
+
+2️⃣ במהלך הפגישה
+כל חבר יספר בקצרה על עצמו ועל העסק שלו. אל תנסו לזכור את כולם: אחרי הפגישה נשלח לכם קטלוג חברים עם פרטי קשר. פשוט סמנו את מי שהייתם רוצים להכיר לעומק.
+
+3️⃣ 30 השניות שלכם
+גם לאורחים ניתנת הזדמנות לדבר. הכינו מראש הצגה קצרה:
+- איך קוראים לכם
+- במה אתם עוסקים
+- למי אתם עוזרים
+- באיזו בקשה אפשר לפנות אליכם
+
+טיפ: אפשר לכתוב את הטקסט בטלפון ולקרוא מהמסך — זה לגמרי בסדר. והכי חשוב — אל תילחצו. נעשה הכול כדי שתרגישו בנוח.
+
+4️⃣ אחרי הפגישה
+גשו לחברים שעניינו אתכם, הכירו והחליפו פרטים. ואם רוצים להעמיק — קבעו פגישת 1:1 כדי להכיר את העסק של זה.
+
+צוות {group_name}`,
+    voting_open_guest: `🗳️ ההצבעה נפתחה!
+
+בחרו את ההרצאה הטובה ביותר בפגישה של {group_name}:
+{vote_link}`,
+    voting_open_group: `🗳️ *ההצבעה נפתחה!*
+
+בחרו את ההרצאה הטובה ביותר בפגישה של {group_name}:
+{vote_link}`,
+    voting_v1: `{guest_first_name}, תודה שהייתם בפגישה של {group_name}! 🙏
+נא להצביע:
+{vote_link}`,
+    voting_v2: `שלום {guest_first_name}! 👋 הקול שלכם חשוב — ההצבעה של BNI פתוחה:
+{vote_link}`,
+    voting_v3: `{guest_first_name}, הפגישה הייתה מצוינת! 🎯 הקול שלכם מכריע:
+{vote_link}`,
+    voting_v4: `היי {guest_first_name}! תמכו בחבר המצטיין של {group_name} 🏆
+{vote_link}`,
+    voting_v5: `{guest_first_name}, קליק אחד — והקול שלכם נספר ✅
+הצבעה:
+{vote_link}`,
+    voting_v6: `{guest_first_name} היקר/ה, ההצבעה של {group_name} מחכה לכם! 🗳️
+{vote_link}`,
+    voting_v7: `{guest_first_name}, תודה על הביקור! בחרו את החבר המצטיין 🌟
+{vote_link}`,
+    contacts_v1: `{guest_first_name}, הנה פרטי החברים בקבוצת {group_name}:
+
+{contacts}
+
+נשמח לראות אתכם שוב! 🤝`,
+    contacts_v2: `שלום {guest_first_name}! 👋 פרטי אנשי המקצוע של BNI:
+
+{contacts}`,
+    contacts_v3: `{guest_first_name}, תודה על הביקור ב-{group_name}! 🙌
+פרטי קשר שימושיים:
+
+{contacts}`,
+    contacts_v4: `היי {guest_first_name}! הנה פרטי הקבוצה של BNI 📇
+
+{contacts}`,
+    contacts_v5: `{guest_first_name}, שמחנו להכיר! פרטי BNI:
+
+{contacts}`,
+    catalog: `שלום {guest_first_name}! 👋
+
+שמחנו לראות אתכם היום בפגישה של {group_name}! 🤝
+
+אנחנו מקווים שמעבר לשיחה נעימה מצאתם עניין עסקי והזדמנויות חדשות לשיתוף פעולה.
+
+לנוחותכם — קטלוג חברי הקבוצה עם מקצועות ופרטי קשר:
+{catalog_link}
+
+[[מזמינים אתכם לקבוצת {group_name} בפייסבוק:
+{facebook_url}
+
+]]נשמח לראות אתכם שוב! 😊
+צוות {group_name}`,
+    unconfirmed_list_1: `יום טוב! 👋
+
+רשימת האורחים לפגישה ב-{meeting_date} שעדיין לא אישרו הגעה ({unconfirmed_count} אנשים):
+
+{unconfirmed_list}
+
+{group_name}`,
+    unconfirmed_list_2: `ערב טוב! 👋
+
+רשימת האורחים לפגישה ב-{meeting_date} שעדיין לא אישרו הגעה ({unconfirmed_count} אנשים):
+
+{unconfirmed_list}
+
+{group_name}`,
+    birthday: `🎂 מזל טוב ליום ההולדת, {member_first_name}!
+
+כל קבוצת {group_name} מברכת אתכם בחג! 🎉
+מאחלים הצלחה בעסקים ובריאות! 🥂`,
+    password_new: `שלום {member_name},
+
+זו מערכת הקבוצה שלך {group_name} (BNI). מעכשיו הכניסה למערכת היא באמצעות סיסמה אישית.
+
+הסיסמה שלך: {password}
+קבוצה בכניסה: {group_name}
+כניסה: {login_link}
+
+אל תעביר את הסיסמה הזו לאף אחד.`,
+    password_forgot: `שלום {member_name},
+
+זו מערכת הקבוצה שלך {group_name} (BNI). מעכשיו הכניסה למערכת היא באמצעות סיסמה אישית.
+
+הסיסמה שלך: {password}
+קבוצה בכניסה: {group_name}
+כניסה: {login_link}
+
+אל תעביר את הסיסמה הזו לאף אחד.`,
+  },
+};
+
+const MEET = ['meeting_date', 'meeting_weekday', 'meeting_time'];
+const PLACE = ['address', 'waze_url', 'zoom_url'];
+const GUEST = ['guest_name', 'guest_first_name'];
+const FIXED = true;   // the message cannot be switched off
+
+// key -> { to, vars, required, locked }.  `to`: guest | inviter | hospitality | members | group_chat
+const KEYS = {
+  guest_registration:     { to: 'guest',       vars: [...GUEST, 'group_name', ...MEET, ...PLACE, 'payment_url', 'payment_amount', 'speaker'] },
+  guest_registration_sub: { to: 'guest',       vars: [...GUEST, 'group_name', ...MEET, ...PLACE, 'speaker'] },
+  mail_notice:            { to: 'inviter',     vars: ['inviter_name', 'guest_name', 'group_name', ...MEET] },
+  mail_invite:            { to: 'inviter',     vars: [...GUEST, 'group_name', ...MEET, ...PLACE, 'form_link'] },
+  confirmation:           { to: 'guest',       vars: [...GUEST, 'group_name', ...MEET, ...PLACE, 'confirm_link'] },
+  unconfirmed_list_1:     { to: 'hospitality', vars: ['group_name', ...MEET, 'unconfirmed_list', 'unconfirmed_count'] },
+  unconfirmed_list_2:     { to: 'hospitality', vars: ['group_name', ...MEET, 'unconfirmed_list', 'unconfirmed_count'] },
+  guest_guide:            { to: 'guest',       vars: [...GUEST, 'group_name'] },
+  catalog:                { to: 'guest',       vars: [...GUEST, 'group_name', 'catalog_link', 'facebook_url'] },
+  voting_open_guest:      { to: 'guest',       vars: [...GUEST, 'group_name', 'vote_link', ...MEET] },
+  voting_open_group:      { to: 'group_chat',  vars: ['group_name', 'vote_link', ...MEET] },
+  birthday:               { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name'] },
+  password_new:           { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
+  password_forgot:        { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
+};
+// anti-spam variants: one of the enabled variants is picked at random for every guest
+for (let i = 1; i <= 7; i++) KEYS[`voting_v${i}`] = { to: 'guest', vars: [...GUEST, 'group_name', 'vote_link', ...MEET], variantOf: 'voting' };
+for (let i = 1; i <= 5; i++) KEYS[`contacts_v${i}`] = { to: 'guest', vars: [...GUEST, 'group_name', 'contacts', ...MEET], variantOf: 'contacts' };
+
+// Service labels (not message texts): the marker of a test message and the sample data of the preview.
+const SYSTEM = {
+  ru: { test: '🧪 ТЕСТ', testFor: n => `[ТЕСТ] Сообщение для: ${n}`, sampleGuest: 'Анна Иванова', sampleInviter: 'Дмитрий', sampleMember: 'Дмитрий Левин', sampleSpeaker: 'Мария Коэн — адвокат',
+        sampleList: ['Иван Петров — 0501234567', 'Анна Иванова — 0521234568'] },
+  he: { test: '🧪 בדיקה', testFor: n => `[בדיקה] הודעה עבור: ${n}`, sampleGuest: 'דנה כהן', sampleInviter: 'דן', sampleMember: 'דן לוי', sampleSpeaker: 'מרים כהן — עורכת דין',
+        sampleList: ['יוסי לוי — 0501234567', 'דנה כהן — 0521234568'] },
+};
+
+// Automatic mailings of a group. kind 'before': `days_before` days before the meeting at `time`; 'after': on the meeting day
+// `after_minutes` after its start; 'daily': every day at `time`. The values are the ones that were hard-coded in server.js
+// (a Monday group: waves on Thursday 10:00 and Sunday 18:00, the list an hour later, the catalog on the meeting day 10:00,
+// birthdays every day 09:00). `guest`: goes to guests (time window 08:00-21:00).
+const SCHEDULE = {
+  'confirmation-wave-1': { msg: 'confirmation',       kind: 'before', days_before: 4, time: '10:00', guest: true },
+  'unconfirmed-list-1':  { msg: 'unconfirmed_list_1', kind: 'before', days_before: 4, time: '11:00' },
+  'confirmation-wave-2': { msg: 'confirmation',       kind: 'before', days_before: 1, time: '18:00', guest: true },
+  'unconfirmed-list-2':  { msg: 'unconfirmed_list_2', kind: 'before', days_before: 1, time: '19:00' },
+  'members-catalog':     { msg: 'catalog',            kind: 'before', days_before: 0, time: '10:00', guest: true },
+  'birthdays':           { msg: 'birthday',           kind: 'daily',  time: '09:00' },
+};
+
+const setFor = language => TEMPLATES[language] || TEMPLATES.ru;
+const systemFor = language => SYSTEM[language] || SYSTEM.ru;
+const defaultBody = (language, key) => (setFor(language))[key];
+
+module.exports = { TEMPLATES, KEYS, SYSTEM, SCHEDULE, setFor, systemFor, defaultBody };

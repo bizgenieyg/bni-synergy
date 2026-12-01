@@ -10,7 +10,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const db = require('../services/db');
 const { createCatalog } = require('../services/catalogBroadcast');
-const OPTS = { groupName: 'BNI SYNERGY', catalogUrl: 'https://bnisynergy.biz/members-catalog?group=synergy', facebookUrl: 'https://www.facebook.com/share/g/1PXaN6Uxgg/' };
+const groups = require('../services/groups').createGroups(db, { log: () => {} });
+groups.updateGroup(1, { name: 'BNI SYNERGY', facebook_url: 'https://www.facebook.com/share/g/1PXaN6Uxgg/' });
+const msgs = require('../services/messages').createMessages({ db: db.db, groups });   // the text is the template of group 1 (task 19)
+const OPTS = { buildText: g => msgs.catalog(1, g) };
 const FACEBOOK_BLOCK = 'Приглашаем вас в нашу группу BNI SYNERGY в Facebook:\nhttps://www.facebook.com/share/g/1PXaN6Uxgg/';
 
 const TODAY = '02/11/26';
@@ -25,7 +28,7 @@ const whatsapp = {
     return { sent: recipients.length, failed: 0, errors: [] };
   },
 };
-const catalog = createCatalog({ db, whatsapp, getTodayStr: () => TODAY, getSessionStatus: async () => status, getMessageOptions: () => OPTS });
+const catalog = createCatalog({ db, whatsapp, getTodayStr: () => TODAY, getSessionStatus: async () => status, ...OPTS });
 
 const add = (name, phone, meetingDate, waEnabled = 1) => db.insertGuest({ name, phone, meetingDate, waEnabled });
 add('Alice A', '0541000001', TODAY);
@@ -33,7 +36,7 @@ add('Bob B', '0541000002', TODAY, 0);
 add('Carl C', '0541000003', '09/11/26');
 
 test('text: Facebook block sits between the catalog link and the closing line', () => {
-  const t = catalog.buildCatalogMessage({ name: 'Alice A' });
+  const t = msgs.catalog(1, { name: 'Alice A' });
   assert.ok(t.includes('https://www.facebook.com/share/g/1PXaN6Uxgg/'));
   assert.ok(t.includes(
     'https://bnisynergy.biz/members-catalog?group=synergy\n\n' + FACEBOOK_BLOCK + '\n\nБудем рады видеть вас снова! 😊\nКоманда BNI SYNERGY'));
@@ -66,7 +69,7 @@ test('cron: all sends failed -> setting not set, retry stays possible', async ()
 });
 
 test('cron: no guests today -> nothing sent', async () => {
-  const c = createCatalog({ db, whatsapp, getTodayStr: () => '03/11/26', getSessionStatus: async () => status, getMessageOptions: () => OPTS });
+  const c = createCatalog({ db, whatsapp, getTodayStr: () => '03/11/26', getSessionStatus: async () => status, ...OPTS });
   sent.length = 0;
   await c.runMondayCron();
   assert.equal(sent.length, 0);

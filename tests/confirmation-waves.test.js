@@ -21,9 +21,9 @@ const whatsapp = {
 };
 const waves = createWaves({
   db, whatsapp,
-  buildConfirmationMessage: g => `CONFIRM ${g.id}`,
+  buildConfirmation: g => `CONFIRM ${g.id}`,
+  buildUnconfirmed: (round, { meetingDate, guests }) => `${round === 1 ? 'Добрый день' : 'Добрый вечер'}! LIST ${meetingDate} (${guests.length}):\n` + guests.map((g, i) => `${i + 1}. ${g.name} — ${g.phone}`).join('\n'),
   getTodayStr: () => today,
-  formatMeetingDate: d => d,
   getNextMeeting: () => db.getGroupSetting(1, 'next_meeting_date'),
   getNotifyPhone: () => '0501112233',
 });

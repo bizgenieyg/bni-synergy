@@ -284,3 +284,19 @@ format and leadership. It is NOT group data and is visible to the owner only (`/
   `treasurer` (these give the group-admin role once a password is issued). Never automatic. A person without a valid phone or with a name
   already used by another member is skipped and shown in the list (add by hand); a member with the same phone in the group only gets the
   position. Idempotent.
+
+## Messages and schedule (task 19)
+
+Every WhatsApp text and the time of every automatic mailing is data of a group, edited by its admin in the tab "Сообщения"
+(a member sees it read-only, the owner edits any group).
+
+- **Texts.** Table `message_templates` (`group_id`, `key`, `body`, `enabled`, `updated_at`, `updated_by_member_id`). The only place with texts in the
+  code is `services/messageDefaults.js` (standard set for new groups: `ru` = the old texts of group 1, `he` = drafts that need the owner's review,
+  `docs/he-review.md`). The list of messages, who gets them and when: `docs/messages-inventory.md`.
+- **Syntax.** `{placeholder}` (each message has its own list); a line with an empty placeholder is removed; `[[ … ]]` an optional block (shown only if
+  everything inside is filled); `[[zoom: … ]]` / `[[offline: … ]]` by meeting type. One function renders it: `render` in `services/messages.js`.
+- **Checks on saving.** Unknown placeholder (named in the error), empty text, `{password}` and `{login_link}` required in the password messages; the
+  password messages cannot be switched off. "Restore standard text", "send myself a test" (marked TEST, through the group's WhatsApp session).
+- **Schedule.** Table `group_schedule` (per group and mailing: `before` N days + time, `after` N minutes after the start, or `daily`) and the journal
+  `job_runs` (one row per group, job and meeting: a mailing is never repeated, a restart does not repeat it). A mailing to guests must be between
+  08:00 and 21:00. The scheduler checks every 30 s, in the time zone of each active group; a firing is picked up within 5 minutes of its time.

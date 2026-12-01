@@ -1,20 +1,19 @@
 'use strict';
 
-// Confirmation waves of ONE group (the group scheduler calls them in the group's time zone).
-// Wave 1: meeting day -4 at 10:00 (Thursday for a Monday group), list to the manager at 11:00.
-// Wave 2: meeting day -1 at 18:00, list at 19:00.
+// Confirmation waves of ONE group (the group scheduler calls them at the times of the group's schedule, tab "Сообщения").
+// The texts come from the templates of the group (buildConfirmation / buildUnconfirmed); a switched-off message is not sent.
 // Each wave keeps its own state (group_settings of this group) so "already sent today" never blocks the other one.
 
-function createWaves({ db, whatsapp, buildConfirmationMessage, getTodayStr, formatMeetingDate, getNextMeeting, groupId = 1, getNotifyPhone = null, getSettings = null, getGroupName = () => 'BNI' }) {
+function createWaves({ db, whatsapp, buildConfirmation, buildUnconfirmed, isEnabled = () => true, getTodayStr, getNextMeeting, groupId = 1, getNotifyPhone = null }) {
   const CONFIRM_WAVES = {
-    1: { label: 'Волна 1', forKey: 'confirmation_round1_for', dateKey: 'confirmation_round1_date', greeting: 'Добрый день' },
-    2: { label: 'Волна 2', forKey: 'confirmation_round2_for', dateKey: 'confirmation_round2_date', greeting: 'Добрый вечер' },
+    1: { label: 'Волна 1', forKey: 'confirmation_round1_for', dateKey: 'confirmation_round1_date' },
+    2: { label: 'Волна 2', forKey: 'confirmation_round2_for', dateKey: 'confirmation_round2_date' },
   };
 
   async function runConfirmationWave(round) {
     const w = CONFIRM_WAVES[round];
     const state = db.getGroupSettings(groupId);
-    const settings = getSettings ? getSettings() : state;
+    if (!isEnabled('confirmation')) { console.log(`[Cron] ${w.label}: сообщение выключено в настройках группы, пропускаем`); return; }
     const nextMeeting = getNextMeeting();
     if (!nextMeeting) { console.log(`[Cron] ${w.label}: встреча не задана, пропускаем`); return; }
 
@@ -32,13 +31,14 @@ function createWaves({ db, whatsapp, buildConfirmationMessage, getTodayStr, form
     ).all(nextMeeting, groupId);
     console.log(`[Cron] группа ${groupId}, ${w.label}: найдено ${guests.length} неподтверждённых гостей на ${nextMeeting}`);
 
-    const results = await whatsapp.sendWithDelay(guests, g => buildConfirmationMessage(g, settings));
+    const results = await whatsapp.sendWithDelay(guests, g => buildConfirmation(g, nextMeeting));
     console.log(`[Cron] группа ${groupId}, ${w.label}: найдено ${guests.length}, отправлено ${results.sent}, ошибок ${results.failed}`);
   }
 
   async function sendUnconfirmedList(round) {
     const w = CONFIRM_WAVES[round];
     const state = db.getGroupSettings(groupId);
+    if (!isEnabled(`unconfirmed_list_${round}`)) { console.log(`[Cron] Список после волны ${round}: сообщение выключено, пропускаем`); return; }
     if (state[w.dateKey] !== getTodayStr()) {
       console.log(`[Cron] Список после волны ${round}: волна сегодня не проходила, пропускаем`);
       return;
@@ -59,10 +59,8 @@ function createWaves({ db, whatsapp, buildConfirmationMessage, getTodayStr, form
       return;
     }
 
-    const dateStr = formatMeetingDate(nextMeeting);
-    const groupName = getGroupName();
-    const list    = unconfirmed.map((g, i) => `${i + 1}. ${g.name} — ${g.phone}`).join('\n');
-    const text    = `${w.greeting}! 👋\n\nСписок гостей на встречу ${dateStr}, которые ещё не подтвердили участие (${unconfirmed.length} чел.):\n\n${list}\n\n${groupName}`;
+    const text = buildUnconfirmed(round, { meetingDate: nextMeeting, guests: unconfirmed });
+    if (!text) return;
 
     try {
       await whatsapp.sendMessage(phone, text);

@@ -218,7 +218,9 @@ test('setup group: cron skips it with a log line, group 1 (active) still runs', 
   const ran = [], logs = [];
   const sch = createGroupScheduler({
     listGroups: () => groups.listGroups(),
-    jobs: [{ name: 'daily-job', daily: true, time: '09:00', run: g => { ran.push(g.id); } }],
+    getRules: () => [{ job_key: 'daily-job', enabled: 1, kind: 'daily', time: '09:00' }],
+    store: { claim: () => true, finish: () => {} },
+    jobs: { 'daily-job': g => { ran.push(g.id); } },
     now: () => new Date('2026-11-30T07:00:00Z'),    // 09:00 in Jerusalem (UTC+2)
     log: m => logs.push(m), logError: () => {},
   });

@@ -239,7 +239,11 @@ async function createGuestAndNotify(f, { group, inviter }, deps) {
   let texts = [
     deps.buildNotice({ memberName: memberFirst, guestName: f.name, meetingDate, groupId: group.id }),
     deps.buildInvite({ name: f.name, meetingDate, groupId: group.id, token }),
-  ];
+  ].filter(Boolean);                                   // a message the group switched off (tab "Сообщения") is not sent
+  if (!texts.length) {
+    console.log(`[MailIntake] group=${group.id}: both messages are switched off, nothing sent`);
+    return { status: 'created', guestId: id, parsedJson: JSON.stringify({ ...base, to: maskPhone(inviter.phone) }), groupId: group.id, notifiedAt: null };
+  }
   let to = inviter.phone, status = 'created';
   const parsedJson = JSON.stringify({ ...base, to: maskPhone(to) });
   if (group.test_mode) {

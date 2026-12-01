@@ -4,22 +4,9 @@
 // so the text and the recipient selection cannot drift apart. Name, catalog link and Facebook link
 // come from the group (the link carries ?group=<slug>).
 
-function buildCatalogMessage(guest, getFirstName, { groupName = 'BNI', catalogUrl = '', facebookUrl = '' } = {}) {
-  return (
-    `Здравствуйте, ${getFirstName(guest.name)}! 👋\n\n` +
-    `Рады были видеть вас сегодня на встрече ${groupName}! 🤝\n\n` +
-    `Надеемся, что помимо приятного общения вы нашли для себя деловой интерес и новые возможности для сотрудничества.\n\n` +
-    `Для вашего удобства — каталог участников группы с профессиями и контактами:\n` +
-    `${catalogUrl}\n\n` +
-    (facebookUrl ? `Приглашаем вас в нашу группу ${groupName} в Facebook:\n${facebookUrl}\n\n` : '') +
-    `Будем рады видеть вас снова! 😊\n` +
-    `Команда ${groupName}`
-  );
-}
-
-function createCatalog({ db, whatsapp, getTodayStr, getSessionStatus, groupId = 1, getMessageOptions = () => ({}) }) {
+function createCatalog({ db, whatsapp, getTodayStr, getSessionStatus, groupId = 1, buildText, isEnabled = () => true }) {
   const recipientsFor = date => db.getGuestsByDate(date, groupId).filter(g => g.wa_enabled !== 0);
-  const text = g => buildCatalogMessage(g, whatsapp.getFirstName, getMessageOptions());
+  const text = g => buildText(g);
 
   function send(guests) {
     return whatsapp.sendWithDelay(guests, text);
@@ -27,6 +14,7 @@ function createCatalog({ db, whatsapp, getTodayStr, getSessionStatus, groupId = 
 
   // Manual button: any date; the dedup setting is only touched for today's meeting.
   async function sendManual(meetingDate) {
+    if (!isEnabled()) return { sent: 0, failed: 0, skipped: 0, errors: [] };
     const guests = recipientsFor(meetingDate);
     const results = await send(guests);
     if (meetingDate === getTodayStr() && results.sent > 0) db.setGroupSetting(groupId, 'catalog_sent_for', meetingDate);
@@ -36,6 +24,7 @@ function createCatalog({ db, whatsapp, getTodayStr, getSessionStatus, groupId = 
   // Monday 10:00: only guests of the meeting that takes place today.
   async function runMondayCron() {
     const today = getTodayStr();
+    if (!isEnabled()) { console.log('[Cron] Каталог: сообщение выключено в настройках группы, пропускаем'); return; }
     if (db.getGroupSetting(groupId, 'catalog_sent_for') === today) {
       console.log(`[Cron] Каталог: на ${today} уже отправлен, пропускаем`);
       return;
@@ -59,4 +48,4 @@ function createCatalog({ db, whatsapp, getTodayStr, getSessionStatus, groupId = 
   return { buildCatalogMessage: text, sendManual, runMondayCron, runMeetingDayCron: runMondayCron };
 }
 
-module.exports = { createCatalog, buildCatalogMessage };
+module.exports = { createCatalog };

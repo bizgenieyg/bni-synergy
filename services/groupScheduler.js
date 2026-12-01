@@ -1,39 +1,23 @@
 'use strict';
 
-// Background jobs for every group. One tick per ~30 s; for each group the local time (its own time zone)
-// decides which job is due. A failure in one group (no WhatsApp session, WAHA down, bad data) is caught
-// inside that group's job, logged with the group id, and never stops the other groups.
-//
-// A job is placed relative to the group's meeting weekday:
-//   { name, offsetDays, time: 'HH:MM', run(group) }  -> due on weekday (meeting_weekday + offsetDays) % 7 at `time`.
-//   { name, daily: true, time, run(group) }          -> due every day at `time`.
-// Groups without a meeting weekday only get the daily jobs. Only ACTIVE groups (groups.status) run jobs; others are skipped with a log line.
+// Background jobs for every group (task 19). One tick per ~30 s. For each ACTIVE group the rules of its schedule (table
+// group_schedule, edited by the group admin) say which job is due now; the journal job_runs makes sure a job runs only once per
+// meeting - also across server restarts. A failure in one group (no WhatsApp session, WAHA down, bad data) is caught inside
+// that group's job, logged with the group id, and never stops the other groups. Groups in setup get no automatic actions.
 
-const { zonedParts } = require('./groups');
+const sched = require('./messageSchedule');
 
-function createGroupScheduler({ listGroups, jobs, now = () => new Date(), log = console.log, logError = console.error }) {
-  const fired = new Set();   // `${group}|${job}|${local date}` already started
-  const running = new Set(); // same keys while the job is still running
+function createGroupScheduler({ listGroups, getRules, jobs, store, now = () => new Date(), log = console.log, logError = console.error, windowMs = 5 * 60_000 }) {
   const skipLogged = new Set();
 
-  const hhmm = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
-
-  function dueJobs(group, parts) {
-    return jobs.filter(j => {
-      if (parts.minutes !== hhmm(j.time)) return false;
-      if (j.daily) return true;
-      if (group.meeting_weekday === null || group.meeting_weekday === undefined) return false;
-      return parts.dow === (Number(group.meeting_weekday) + j.offsetDays) % 7;
-    });
-  }
-
-  async function runOne(group, job, key) {
+  async function runOne(group, jobKey, meetingDate) {
     try {
-      await job.run(group);
+      const res = await jobs[jobKey](group, { meetingDate });
+      store.finish(group.id, jobKey, meetingDate, typeof res === 'string' ? `ok: ${res}` : 'ok');
     } catch (err) {
-      logError(`[Cron] group ${group.id} (${group.slug}) job "${job.name}" failed: ${err && err.message ? err.message : err}`);
-    } finally {
-      running.delete(key);
+      const msg = err && err.message ? err.message : String(err);
+      logError(`[Cron] group ${group.id} (${group.slug}) job "${jobKey}" failed: ${msg}`);
+      store.finish(group.id, jobKey, meetingDate, `error: ${msg}`);
     }
   }
 
@@ -42,25 +26,25 @@ function createGroupScheduler({ listGroups, jobs, now = () => new Date(), log = 
     const started = [];
     let list;
     try { list = listGroups(); } catch (err) { logError(`[Cron] cannot list groups: ${err.message}`); return Promise.resolve(); }
+    const t = new Date(now());
     for (const group of list) {
-      if (group.status !== 'active') {            // groups in setup get no automatic actions (logged once a day)
-        const k = `${group.id}|${new Date(now()).toISOString().slice(0, 10)}`;
+      if (group.status !== 'active') {
+        const k = `${group.id}|${t.toISOString().slice(0, 10)}`;
         if (!skipLogged.has(k)) { skipLogged.add(k); log(`[Cron] group ${group.id} (${group.slug}) is in setup: jobs skipped`); }
         continue;
       }
-      let parts;
-      try { parts = zonedParts(now(), group.timezone); } catch (err) { logError(`[Cron] group ${group.id}: bad time zone: ${err.message}`); continue; }
-      const day = `${parts.y}-${parts.m}-${parts.d}`;
-      for (const job of dueJobs(group, parts)) {
-        const key = `${group.id}|${job.name}|${day}`;
-        if (fired.has(key) || running.has(key)) continue;
-        fired.add(key);
-        running.add(key);
-        log(`[Cron] group ${group.id} (${group.slug}): ${job.name}`);
-        started.push(runOne(group, job, key));
+      let rules;
+      try { rules = getRules(group.id); } catch (err) { logError(`[Cron] group ${group.id}: cannot read the schedule: ${err.message}`); continue; }
+      for (const rule of rules) {
+        if (!rule.enabled || !jobs[rule.job_key]) continue;
+        let meetingDate;
+        try { meetingDate = sched.dueNow(rule, group, t, windowMs); } catch (err) { logError(`[Cron] group ${group.id}: bad schedule rule ${rule.job_key}: ${err.message}`); continue; }
+        if (!meetingDate) continue;
+        if (!store.claim(group.id, rule.job_key, meetingDate, t)) continue;       // already run (or running) for this meeting
+        log(`[Cron] group ${group.id} (${group.slug}): ${rule.job_key} (meeting ${meetingDate})`);
+        started.push(runOne(group, rule.job_key, meetingDate));
       }
     }
-    if (fired.size > 5000) fired.clear();
     return Promise.allSettled(started);
   }
 

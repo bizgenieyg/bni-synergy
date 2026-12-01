@@ -1,6 +1,6 @@
 'use strict';
 
-// Issuing member passwords over WhatsApp (task 18): the bulk rollout of a group, "send a new password" for one member
+// Issuing member passwords over WhatsApp (task 18; the texts are the templates password_new / password_forgot of the group, task 19): the bulk rollout of a group, "send a new password" for one member
 // and "Forgot password?". The password is generated here, goes into the message and is stored only as a hash; it is
 // never logged and never returned by an API.
 //
@@ -8,45 +8,7 @@
 // batches. Messages go through the group's own WAHA session whatever the group status is (the rollout may happen while the
 // group is still in setup), but only while that session is WORKING.
 
-const TEXTS = {
-  ru: {
-    hello: n => `Здравствуйте, ${n}!`,
-    body: g => `Это система вашей группы ${g} (BNI). Теперь вход в систему — по личному паролю.`,
-    pwd: 'Ваш пароль',
-    link: 'Вход',
-    grp: 'Группа при входе',
-    warn: 'Никому не пересылайте этот пароль.',
-    test: n => `[ТЕСТ] Сообщение для: ${n}`,
-  },
-  he: {
-    hello: n => `שלום ${n},`,
-    body: g => `זו מערכת הקבוצה שלך ${g} (BNI). מעכשיו הכניסה למערכת היא באמצעות סיסמה אישית.`,
-    pwd: 'הסיסמה שלך',
-    link: 'כניסה',
-    grp: 'קבוצה בכניסה',
-    warn: 'אל תעביר את הסיסמה הזו לאף אחד.',
-    test: n => `[בדיקה] הודעה עבור: ${n}`,
-  },
-  en: {
-    hello: n => `Hello ${n},`,
-    body: g => `This is the system of your group ${g} (BNI). Sign-in now uses a personal password.`,
-    pwd: 'Your password',
-    link: 'Sign in',
-    grp: 'Group at sign-in',
-    warn: 'Do not forward this password to anyone.',
-    test: n => `[TEST] Message for: ${n}`,
-  },
-};
-
-function buildMessage(group, member, password, link) {
-  const t = TEXTS[group.default_language] || TEXTS.ru;
-  const he = group.default_language === 'he';
-  const name = (he && member.name_he) ? member.name_he : member.name;
-  return [
-    t.hello(name), '', t.body(group.name), '',
-    `${t.pwd}: ${password}`, `${t.grp}: ${group.name}`, `${t.link}: ${link}`, '', t.warn,
-  ].join('\n');
-}
+const defaults = require('./messageDefaults');
 
 const BATCH = 10;
 const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
@@ -55,6 +17,7 @@ const maskPhone = p => String(p || '').replace(/\d(?=\d{3})/g, '*');
 function createPasswordMailer(deps) {
   const {
     dbm, groups, mauth,
+    messages = require('./messages').createMessages({ db: dbm.db, groups, publicBase: deps.baseUrl }),   // the group's templates
     wa,                       // gid -> { sendMessage(phone, text), getSessionStatus() }
     baseUrl,                  // https://bnisynergy.biz
     testPhone = () => '',
@@ -70,7 +33,6 @@ function createPasswordMailer(deps) {
   const warnings = [];             // problems that an admin should see ("Forgot password?" while WhatsApp is down)
   const warn = (gid, reason) => { warnings.unshift({ at: new Date(now()).toISOString(), group_id: gid, reason }); warnings.length = Math.min(warnings.length, 20); };
 
-  const linkFor = g => `${baseUrl}/login?group=${encodeURIComponent(g.slug)}`;
   const waStatus = async gid => { try { return (await wa(gid).getSessionStatus()) || 'UNAVAILABLE'; } catch { return 'UNAVAILABLE'; } };
   const statusName = s => (s && typeof s === 'object' ? s.status : s);
 
@@ -79,11 +41,12 @@ function createPasswordMailer(deps) {
   async function sendOne(group, member, mode = 'set') {
     const password = mauth.generate(member);
     let to = member.phone;
-    let text = buildMessage(group, member, password, linkFor(group));
+    let text = messages.password(group.id, mode === 'next' ? 'password_forgot' : 'password_new', member, password);
+    if (!text) throw new Error('the password message is switched off');   // cannot happen: these two cannot be switched off
     if (group.test_mode) {
       to = testPhone();
       if (!to) throw new Error('test mode is on but MAIL_INTAKE_TEST_PHONE is not set');
-      text = `${(TEXTS[group.default_language] || TEXTS.ru).test(member.name)}\n\n${text}`;
+      text = `${defaults.systemFor(group.default_language).testFor(member.name)}\n\n${text}`;
     }
     const out = await wa(group.id).sendMessage(to, text);
     if (out && out.skipped) throw new Error(`not sent: ${out.skipped}`);
@@ -196,7 +159,7 @@ function createPasswordMailer(deps) {
     })();
   }
 
-  return { start, sendNew, status, forgot, buildMessage, jobs, warnings };
+  return { start, sendNew, status, forgot, jobs, warnings };
 }
 
-module.exports = { createPasswordMailer, buildMessage, TEXTS, BATCH };
+module.exports = { createPasswordMailer, BATCH };

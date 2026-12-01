@@ -135,7 +135,7 @@ interface Presentation {
   status?: string
 }
 
-type Section = 'dashboard' | 'guests' | 'members' | 'voting' | 'group-value' | 'presentations' | 'group-settings' | 'mail-review'
+type Section = 'dashboard' | 'guests' | 'members' | 'voting' | 'group-value' | 'presentations' | 'group-settings' | 'mail-review' | 'messages'
 type Period = 'week' | 'month' | 'quarter' | 'year' | 'all'
 
 // ─── API helpers ────────────────────────────────────────────────────────────
@@ -343,6 +343,7 @@ function Sidebar({ section, collapsed, onNav, onCollapse, onLogout, wahaOk, onWa
     { id: 'group-value',   label: 'Group Value',             icon: <TrendingUp size={18} /> },
     { id: 'presentations', label: t('nav.presentations'),    icon: <Presentation size={18} /> },
     { id: 'mail-review',   label: t('ui.mailReview'),        icon: <Mail size={18} /> },
+    { id: 'messages',      label: t('msg.tab'),              icon: <MessageSquare size={18} /> },
     { id: 'group-settings', label: t('ui.groupSettings'),     icon: <Settings size={18} /> },
   ]
 
@@ -3646,6 +3647,7 @@ function AdminApp({ owner }: { owner?: OwnerOpen }) {
     'group-value': <GroupValueSection />,
     presentations: <PresentationsSection />,
     'mail-review': <MailReviewSection />,
+    messages:      <MessagesSection />,
     'group-settings': <GroupSettingsSection />,
   }
 
@@ -3821,6 +3823,209 @@ function OwnerHome({ onOpen, onLogout }: { onOpen: (g: OwnerGroupRow, section: S
           const r = await api('/api/owner/groups'); if (r.ok) { const l: OwnerGroupRow[] = await r.json(); setList(l); const g = l.find(x => x.id === id); if (g) onOpen(g, 'group-settings') }
         }} />
       )}
+    </div>
+  )
+}
+
+// ─── Messages (task 19): the texts of the WhatsApp messages and the schedule of the automatic mailings, per group ───────
+
+interface MsgRow { key: string; to: string; variantOf: string | null; locked: boolean; enabled: boolean; updated_at: string | null; updated_by: string | null }
+interface MsgDetail { key: string; to: string; vars: string[]; required: string[]; locked: boolean; body: string; enabled: boolean; default_body: string; preview: string }
+interface SchedJob { job_key: string; msg: string; guest: boolean; enabled: boolean; kind: 'before' | 'after' | 'daily'; days_before: number | null; time: string | null; after_minutes: number | null
+  next: { text: string } | null; last_run: { meeting_date: string; started_at: string; result: string } | null }
+
+function msgTitle(t: (k: string, o?: Record<string, unknown>) => string, key: string) {
+  const m = /^(voting|contacts)_v(\d+)$/.exec(key)
+  return m ? t(`msg.title.${m[1]}_variant`, { n: m[2] }) : t(`msg.title.${key}`)
+}
+const msgWhenKey = (key: string) => (/^voting_v/.test(key) ? 'voting_variant' : /^contacts_v/.test(key) ? 'contacts_variant' : key)
+
+function MessageEditor({ row, onClose, onSaved }: { row: MsgRow; onClose: () => void; onSaved: () => void }) {
+  const { t } = useTranslation()
+  const ro = useRO()
+  const [d, setD] = useState<MsgDetail | null>(null)
+  const [body, setBody] = useState('')
+  const [enabled, setEnabled] = useState(true)
+  const [preview, setPreview] = useState('')
+  const [err, setErr] = useState(''); const [ok, setOk] = useState('')
+  const [busy, setBusy] = useState(false)
+  const ta = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    api(`/api/messages/${row.key}`).then(r => r.json()).then((x: MsgDetail) => { setD(x); setBody(x.body); setEnabled(x.enabled); setPreview(x.preview) })
+  }, [row.key])
+  useEffect(() => {                                   // live preview on the data of the nearest meeting
+    if (!d || ro) return
+    const id = setTimeout(async () => {
+      const r = await api(`/api/messages/${row.key}/preview`, { method: 'POST', body: JSON.stringify({ body }) })
+      const x = await r.json().catch(() => ({}))
+      if (r.ok) { setPreview(x.text); setErr('') } else setErr(x.error || '')
+    }, 350)
+    return () => clearTimeout(id)
+  }, [body, d, ro, row.key])
+  const insert = (v: string) => {
+    const el = ta.current; const tok = `{${v}}`
+    if (!el) { setBody(b => b + tok); return }
+    const a = el.selectionStart, z = el.selectionEnd
+    setBody(body.slice(0, a) + tok + body.slice(z))
+    setTimeout(() => { el.focus(); el.selectionStart = el.selectionEnd = a + tok.length }, 0)
+  }
+  const save = async () => {
+    setBusy(true); setErr(''); setOk('')
+    const r = await api(`/api/messages/${row.key}`, { method: 'PUT', body: JSON.stringify({ body, enabled }) })
+    const x = await r.json().catch(() => ({}))
+    setBusy(false)
+    if (!r.ok) { setErr(x.error || `HTTP ${r.status}`); return }
+    setOk(t('msg.saved')); onSaved()
+  }
+  const reset = async () => {
+    if (!window.confirm(t('msg.resetConfirm'))) return
+    const r = await api(`/api/messages/${row.key}/reset`, { method: 'POST', body: '{}' })
+    const x = await r.json().catch(() => ({}))
+    if (r.ok) { setBody(x.body); setOk(t('msg.saved')); onSaved() }
+  }
+  const test = async () => {
+    setBusy(true); setErr(''); setOk('')
+    const r = await api(`/api/messages/${row.key}/test`, { method: 'POST', body: JSON.stringify({ body }) })
+    const x = await r.json().catch(() => ({}))
+    setBusy(false)
+    if (r.ok) setOk(t('msg.testSent'))
+    else setErr(x.error === 'whatsapp_not_working' ? t('members.pwNoWhatsapp', { status: x.status || '' }) : (x.error || `HTTP ${r.status}`))
+  }
+  const btn = 'px-4 py-2 rounded-xl text-sm font-medium disabled:opacity-50'
+  return (
+    <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-3" onClick={onClose}>
+      <div className="bg-white rounded-2xl p-5 w-full max-w-3xl max-h-[92vh] overflow-y-auto space-y-3" onClick={e => e.stopPropagation()}>
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-bold text-gray-900">{msgTitle(t, row.key)}</h2>
+            <p className="text-xs text-gray-500">{t(`msg.to.${row.to}`)} · {t(`msg.when.${msgWhenKey(row.key)}`)}</p>
+          </div>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
+        </div>
+        {!d ? <Loader2 className="animate-spin text-gray-400" /> : (
+          <>
+            <label className={cn('flex items-center gap-2 text-sm', d.locked && 'opacity-60')}>
+              <input type="checkbox" checked={enabled} disabled={ro || d.locked} onChange={e => setEnabled(e.target.checked)} />
+              {t('msg.enabled')}{d.locked && <span className="text-xs text-gray-400"> — {t('msg.locked')}</span>}
+            </label>
+            <textarea ref={ta} value={body} onChange={e => setBody(e.target.value)} readOnly={ro} rows={14} dir="auto" spellCheck={false}
+              className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:border-red-400" />
+            {!ro && <div>
+              <p className="text-xs font-medium text-gray-500 mb-1">{t('msg.placeholders')}</p>
+              <div className="flex flex-wrap gap-1.5" dir="ltr">
+                {d.vars.map(v => (
+                  <button key={v} onClick={() => insert(v)} title={d.required.includes(v) ? t('msg.required') : ''}
+                    className={cn('px-2 py-0.5 rounded-lg text-xs font-mono', d.required.includes(v) ? 'bg-red-50 text-red-700 hover:bg-red-100' : 'bg-gray-100 hover:bg-gray-200 text-gray-700')}>{`{${v}}`}</button>
+                ))}
+              </div>
+              <p className="text-xs text-gray-400 mt-2">{t('msg.syntaxHint')}</p>
+            </div>}
+            <div>
+              <p className="text-xs font-medium text-gray-500 mb-1">{t('msg.preview')}</p>
+              <pre dir="auto" className="whitespace-pre-wrap text-sm bg-emerald-50 border border-emerald-100 rounded-xl p-3 font-sans">{preview}</pre>
+            </div>
+            {err && <p className="text-sm text-red-600">{err}</p>}
+            {ok && <p className="text-sm text-green-700">{ok}</p>}
+            {!ro && <div className="flex gap-2 flex-wrap justify-end pt-1">
+              <button onClick={reset} disabled={busy} className={cn(btn, 'bg-gray-100 hover:bg-gray-200 text-gray-700 me-auto')}>{t('msg.reset')}</button>
+              <button onClick={test} disabled={busy} className={cn(btn, 'bg-gray-100 hover:bg-gray-200 text-gray-700')}>{t('msg.sendTest')}</button>
+              <button onClick={save} disabled={busy} className={cn(btn, 'text-white')} style={{ background: RED }}>{t('ui.save')}</button>
+            </div>}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ScheduleRow({ job, groupGuest, onSaved }: { job: SchedJob; groupGuest: boolean; onSaved: () => void }) {
+  const { t } = useTranslation()
+  const ro = useRO()
+  const [f, setF] = useState({ enabled: job.enabled, kind: job.kind, days_before: job.days_before ?? 0, time: job.time ?? '10:00', after_minutes: job.after_minutes ?? 0 })
+  const [err, setErr] = useState('')
+  useEffect(() => { setF({ enabled: job.enabled, kind: job.kind, days_before: job.days_before ?? 0, time: job.time ?? '10:00', after_minutes: job.after_minutes ?? 0 }) }, [job])
+  const save = async (patch: Partial<typeof f>) => {
+    const next = { ...f, ...patch }; setF(next); setErr('')
+    const r = await api(`/api/schedule/${job.job_key}`, { method: 'PUT', body: JSON.stringify(next) })
+    const x = await r.json().catch(() => ({}))
+    if (!r.ok) { setErr(x.error || `HTTP ${r.status}`); return }
+    onSaved()
+  }
+  const input = 'border border-gray-200 rounded-lg px-2 py-1 text-sm focus:outline-none focus:border-red-400'
+  void groupGuest
+  return (
+    <div className="bg-white rounded-2xl p-4 shadow-sm space-y-2">
+      <div className="flex items-center gap-3 flex-wrap">
+        <label className="flex items-center gap-2 font-medium text-sm text-gray-900">
+          <input type="checkbox" checked={f.enabled} disabled={ro} onChange={e => save({ enabled: e.target.checked })} />
+          {t(`msg.job.${job.job_key}`)}
+        </label>
+        <span className="text-xs text-gray-400">{t(`msg.title.${job.msg}`)}</span>
+      </div>
+      <fieldset disabled={ro} className="flex items-center gap-2 flex-wrap text-sm text-gray-700 border-0 p-0 m-0 min-w-0">
+        {job.kind !== 'daily' && (
+          <select value={f.kind} onChange={e => save({ kind: e.target.value as 'before' | 'after' })} className={input}>
+            <option value="before">{t('msg.kindBefore')}</option><option value="after">{t('msg.kindAfter')}</option>
+          </select>
+        )}
+        {f.kind === 'before' && <><input type="number" min={0} max={6} value={f.days_before} onChange={e => setF({ ...f, days_before: Number(e.target.value) })} onBlur={() => save({})} className={cn(input, 'w-16')} dir="ltr" /><span>{t('msg.daysBefore')}</span></>}
+        {f.kind === 'after' && <><input type="number" min={0} max={720} value={f.after_minutes} onChange={e => setF({ ...f, after_minutes: Number(e.target.value) })} onBlur={() => save({})} className={cn(input, 'w-20')} dir="ltr" /><span>{t('msg.minutesAfter')}</span></>}
+        {f.kind === 'daily' && <span>{t('msg.everyDay')}</span>}
+        {f.kind !== 'after' && <><span>{t('msg.atTime')}</span><input type="time" value={f.time} onChange={e => setF({ ...f, time: e.target.value })} onBlur={() => save({})} className={input} dir="ltr" /></>}
+      </fieldset>
+      <p className="text-xs text-gray-500">{job.next ? <>{t('msg.nextSend')}: <span className="font-semibold text-gray-800">{job.next.text}</span></> : (f.enabled ? t('msg.noMeetingDay') : t('msg.off'))}
+        {job.guest && <span className="text-gray-400"> · {t('msg.guestWindow')}</span>}</p>
+      {job.last_run && <p className="text-xs text-gray-400">{t('msg.lastRun')}: {job.last_run.meeting_date} — {job.last_run.result}</p>}
+      {err && <p className="text-sm text-red-600">{err}</p>}
+    </div>
+  )
+}
+
+function MessagesSection() {
+  const { t } = useTranslation()
+  const [rows, setRows] = useState<MsgRow[] | null>(null)
+  const [jobs, setJobs] = useState<SchedJob[] | null>(null)
+  const [edit, setEdit] = useState<MsgRow | null>(null)
+  const load = useCallback(async () => {
+    const [a, b] = await Promise.all([api('/api/messages'), api('/api/schedule')])
+    if (a.ok) setRows((await a.json()).templates)
+    if (b.ok) setJobs((await b.json()).jobs)
+  }, [])
+  useEffect(() => { load() }, [load])
+  const th = 'px-3 py-2 text-start text-xs font-semibold text-gray-500'
+  return (
+    <div className="space-y-6 max-w-5xl">
+      <h1 className="text-2xl font-bold text-gray-900">{t('msg.tab')}</h1>
+      <div>
+        <h2 className="text-lg font-bold text-gray-900 mb-2">{t('msg.schedule')}</h2>
+        <div className="space-y-3">
+          {jobs === null ? <Loader2 className="animate-spin text-gray-400" /> : jobs.map(j => <ScheduleRow key={j.job_key} job={j} groupGuest={j.guest} onSaved={load} />)}
+        </div>
+      </div>
+      <div>
+        <h2 className="text-lg font-bold text-gray-900 mb-2">{t('msg.templates')}</h2>
+        <div className="bg-white rounded-2xl shadow-sm overflow-x-auto">
+          {rows === null ? <div className="p-8 flex justify-center"><Loader2 className="animate-spin text-gray-400" /></div> : (
+            <table className="w-full text-sm">
+              <thead><tr className="border-b border-gray-100">
+                <th className={th}>{t('msg.colName')}</th><th className={th}>{t('msg.colTo')}</th><th className={th}>{t('msg.colWhen')}</th><th className={th}>{t('msg.colOn')}</th><th className={th}>{t('msg.colChanged')}</th>
+              </tr></thead>
+              <tbody>
+                {rows.map(r => (
+                  <tr key={r.key} onClick={() => setEdit(r)} className="border-b border-gray-50 hover:bg-gray-50 cursor-pointer">
+                    <td className="px-3 py-2 font-medium text-gray-900">{msgTitle(t, r.key)}</td>
+                    <td className="px-3 py-2 text-gray-600">{t(`msg.to.${r.to}`)}</td>
+                    <td className="px-3 py-2 text-gray-600">{t(`msg.when.${msgWhenKey(r.key)}`)}</td>
+                    <td className="px-3 py-2">{r.locked ? <span className="text-gray-400 text-xs">{t('msg.always')}</span> : <span className={r.enabled ? 'text-green-700' : 'text-gray-400'}>{r.enabled ? t('msg.on') : t('msg.off')}</span>}</td>
+                    <td className="px-3 py-2 text-gray-500 text-xs">{r.updated_at ? new Date(r.updated_at).toLocaleDateString() : '—'}{r.updated_by ? ` · ${r.updated_by}` : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+      {edit && <MessageEditor row={edit} onClose={() => setEdit(null)} onSaved={load} />}
     </div>
   )
 }

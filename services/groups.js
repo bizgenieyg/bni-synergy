@@ -154,6 +154,7 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
       .run(n, sl, session, language, String(timezone), new Date().toISOString(), n, 'setup', language === 'he' ? 1 : 0);
     const id = Number(r.lastInsertRowid);
     seedPositionDictionary(id);
+    try { require('./messages').seedGroup(db, id, language); } catch (err) { log(`[Groups] message templates not seeded for group ${id}: ${err.message}`); }
     return { group: getGroup(id) };
   }
 
