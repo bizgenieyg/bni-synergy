@@ -9,6 +9,7 @@ const multer = require('multer');
 const groupSetup = require('./groupSetup');
 const importer = require('./importer');
 const chaptersLib = require('./chapters');
+const leadership = require('./leadership');
 
 // deps.waha may be a getter: the WAHA client is created later in server.js, it is only read while serving requests
 function createOwnerRouter(deps) {
@@ -87,6 +88,14 @@ function createOwnerRouter(deps) {
     const out = chapters.link(Number(req.params.cid), Number((req.body || {}).group_id));
     if (out.error) return res.status(out.code || 400).json({ error: out.error });
     res.json({ success: true });
+  });
+  // "Enter the leadership": the plan is shown first (GET); POST with { confirm: true } creates the members and sets the positions.
+  r.get('/groups/:id/leadership', (req, res) => res.json(leadership.plan(db, groups, chapters, req.ownerGroup.id)));
+  r.post('/groups/:id/leadership', (req, res) => {
+    if (!req.body || req.body.confirm !== true) return res.status(400).json({ error: 'confirm: true is required' });
+    const out = leadership.apply(db, groups, chapters, req.ownerGroup.id);
+    if (!out.linked) return res.status(409).json({ error: 'the group is not linked to a directory row' });
+    res.json(out);
   });
   // The leadership of the group's chapter "according to the BNI site": a hint in the group card. Nobody is created from it.
   r.get('/groups/:id/chapter', (req, res) => {

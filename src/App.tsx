@@ -3915,13 +3915,62 @@ function ChaptersDirectory({ groupsList, onCreate, onLinked }: { groupsList: Own
 }
 
 // In the card of a group: the leadership of its chapter "according to the BNI site". Only a hint: nobody is created from it.
+interface LeadPerson { name: string; phone: string; roles: string[]; status: 'create' | 'existing' | 'no_phone' | 'name_taken' | 'nothing'; add_roles: string[] }
+interface LeadPlan { linked: boolean; people: LeadPerson[]; todo: number; created?: number; positioned?: number }
+
+// "Enter the leadership": shows who would become a member with which position; nothing happens until the owner confirms.
+function LeadershipModal({ gid, onClose, onDone }: { gid: number; onClose: () => void; onDone: () => void }) {
+  const { t } = useTranslation()
+  const [pl, setPl] = useState<LeadPlan | null>(null)
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [done, setDone] = useState(false)
+  useEffect(() => { api(`/api/owner/groups/${gid}/leadership`).then(r => r.json()).then(setPl).catch(() => setErr('Error')) }, [gid])
+  const go = async () => {
+    setBusy(true); setErr('')
+    const r = await api(`/api/owner/groups/${gid}/leadership`, { method: 'POST', body: JSON.stringify({ confirm: true }) })
+    const d = await r.json().catch(() => ({}))
+    setBusy(false)
+    if (!r.ok) { setErr(d.error || `HTTP ${r.status}`); return }
+    setPl(d); setDone(true); onDone()
+  }
+  const role = (k: string) => t(`ui.dirRole_${k}`)
+  return (
+    <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-2xl p-5 w-full max-w-lg space-y-3" onClick={e => e.stopPropagation()}>
+        <h2 className="text-lg font-bold text-gray-900">{t('ui.dirEnterLeadership')}</h2>
+        {pl === null ? <Loader2 className="animate-spin text-gray-400" /> : (
+          <>
+            <ul className="space-y-2">
+              {pl.people.map((p, i) => (
+                <li key={i} className="text-sm border border-gray-100 rounded-xl px-3 py-2">
+                  <div className="font-medium text-gray-900">{p.name} {p.phone && <span dir="ltr" className="text-gray-500 font-normal">+{p.phone}</span>}</div>
+                  <div className="text-xs text-gray-500">{p.roles.map(role).join(', ')} — <span className={p.status === 'create' || p.status === 'existing' ? 'text-green-700' : 'text-amber-700'}>{t(`ui.dirLead_${p.status}`)}</span></div>
+                </li>
+              ))}
+              {pl.people.length === 0 && <li className="text-sm text-gray-500">{t('ui.dirLeadNone')}</li>}
+            </ul>
+            <p className="text-xs text-amber-800 bg-amber-50 rounded-xl px-3 py-2">{t('ui.dirLeadWarn')}</p>
+            {done && <p className="text-sm text-green-700">{t('ui.dirLeadDone', { created: pl.created ?? 0, positioned: pl.positioned ?? 0 })}</p>}
+          </>
+        )}
+        {err && <p className="text-sm text-red-600">{err}</p>}
+        <div className="flex gap-2 justify-end">
+          <button onClick={onClose} className="px-4 py-2 rounded-xl text-sm text-gray-600 hover:bg-gray-100">{done ? t('ui.dirClose') : t('ui.cgCancel')}</button>
+          {!done && <button onClick={go} disabled={busy || !pl || pl.todo === 0} className="px-4 py-2 rounded-xl text-white text-sm font-semibold disabled:opacity-50" style={{ background: RED }}>
+            {t('ui.dirLeadConfirm', { n: pl?.todo ?? 0 })}</button>}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function ChapterHint() {
   const { t } = useTranslation()
   const { current } = useGroups()
   const [c, setC] = useState<ChapterRow | null>(null)
+  const [lead, setLead] = useState(false)
   const gid = current?.id
   useEffect(() => { if (gid) api(`/api/owner/groups/${gid}/chapter`).then(r => r.ok ? r.json() : null).then(setC).catch(() => {}) }, [gid])
-  if (!c) return null
+  if (!c || !gid) return null
   const row = (label: string, n: string, p: string) => (n || p) ? <p className="text-sm text-gray-700"><span className="text-gray-400">{label}:</span> {person(n, p)}</p> : null
   return (
     <div className="bg-white rounded-2xl p-4 shadow-sm space-y-1">
@@ -3931,6 +3980,8 @@ function ChapterHint() {
       {row(t('ui.dirTreasurer'), c.treasurer_name, c.treasurer_phone)}
       {row(t('ui.dirDirector'), c.region_director_name, c.region_director_phone)}
       <p className="text-xs text-gray-400 pt-1">{t('ui.dirHintNote')}</p>
+      <button onClick={() => setLead(true)} className="mt-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-gray-200">{t('ui.dirEnterLeadership')}…</button>
+      {lead && <LeadershipModal gid={gid} onClose={() => setLead(false)} onDone={() => {}} />}
     </div>
   )
 }

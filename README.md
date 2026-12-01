@@ -279,3 +279,8 @@ format and leadership. It is NOT group data and is visible to the owner only (`/
   names in letters (Hebrew name, `BNI <name>`, English part). The owner checks and may change it; the row is linked to the new group.
   Group 1 is linked by hand ("Связать с существующей группой"). Leadership is shown in the group card as a hint "по данным сайта BNI";
   members and positions are never created from it (they come from the members import).
+- **Enter the leadership (17i).** In the group card (owner panel) the button "Внести руководство" shows who would be created (chair, vice
+  chair, treasurer of the linked row) and only after confirmation creates them as members with the positions `chair`, `vice_chair`,
+  `treasurer` (these give the group-admin role once a password is issued). Never automatic. A person without a valid phone or with a name
+  already used by another member is skipped and shown in the list (add by hand); a member with the same phone in the group only gets the
+  position. Idempotent.

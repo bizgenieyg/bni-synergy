@@ -250,4 +250,64 @@ test('server: list for the owner; link group 1 manually; create a group from a r
   assert.equal((await j(`/api/owner/groups/${g.id}/chapter`, { headers: OWNER })).body.treasurer_name, 'נועה גל');
 });
 
+// ─── 4. "Enter the leadership" ────────────────────────────────────────────────────────────────────────────────
+
+test('leadership (in process): plan, confirm, positions, one person with two roles, no phone, taken name, again = nothing', () => {
+  const lead = require('../services/leadership');
+  const dir = ch.createDirectory(dbm.db, groups);
+  const g = groups.createGroup({ name: 'Lead Group', slug: 'lead-grp' }).group;
+  const url = 'https://bni.example/lead';
+  ch.importRows(dbm.db, [{ name_he: 'ליד', region: 'מרכז', meeting_weekday: 1, meeting_time: '07:00', meeting_type: null,
+    chair_name: 'שרה לב', chair_phone: '972500003001', vice_name: 'בלי טלפון', vice_phone: '', treasurer_name: 'שרה לב', treasurer_phone: '972500003001',
+    region_director_name: '', region_director_phone: '', page_url: url, bni_name: 'BNI ליד' }]);
+  assert.equal(lead.plan(dbm, groups, dir, g.id).linked, false);                 // not linked to a row yet
+  dir.link(dbm.db.prepare('SELECT id FROM chapters_directory WHERE page_url = ?').get(url).id, g.id);
+  let pl = lead.plan(dbm, groups, dir, g.id);
+  assert.deepEqual(pl.people.map(p => [p.name, p.status, p.roles.join('+')]), [['שרה לב', 'create', 'chair+treasurer'], ['בלי טלפון', 'no_phone', 'vice_chair']]);
+  assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM members WHERE group_id = ?').get(g.id).c, 0);   // a plan creates nothing
+  const out = lead.apply(dbm, groups, dir, g.id);
+  assert.deepEqual([out.created, out.positioned], [1, 2]);
+  const m = dbm.db.prepare('SELECT * FROM members WHERE group_id = ?').all(g.id);
+  assert.equal(m.length, 1); assert.deepEqual([m[0].name, m[0].name_he, m[0].phone, m[0].active], ['שרה לב', 'שרה לב', '972500003001', 1]);
+  const codes = dbm.db.prepare('SELECT p.code FROM member_positions mp JOIN positions p ON p.id = mp.position_id WHERE mp.member_id = ? ORDER BY p.code').all(m[0].id).map(r => r.code);
+  assert.deepEqual(codes, ['chair', 'treasurer']);
+  pl = lead.plan(dbm, groups, dir, g.id);
+  assert.deepEqual(pl.people.map(p => p.status), ['nothing', 'no_phone']); assert.equal(pl.todo, 0);
+  assert.deepEqual([lead.apply(dbm, groups, dir, g.id).created, dbm.db.prepare('SELECT COUNT(*) c FROM members WHERE group_id = ?').get(g.id).c], [0, 1]);   // idempotent
+  // a member with the same phone already there gets the position added and keeps his own; a name used elsewhere is skipped
+  const g2 = groups.createGroup({ name: 'Lead Two', slug: 'lead-two' }).group;
+  const mid = dbm.insertMember({ name: 'Existing Person', phone: '0500003005', groupId: g2.id });
+  dbm.insertMember({ name: 'שם תפוס', phone: '0500003006', groupId: g.id });
+  ch.importRows(dbm.db, [{ name_he: 'ליד2', region: 'דרום', meeting_weekday: null, meeting_time: null, meeting_type: null, chair_name: 'Someone', chair_phone: '972500003005',
+    vice_name: 'שם תפוס', vice_phone: '972500003099', treasurer_name: '', treasurer_phone: '', region_director_name: '', region_director_phone: '', page_url: url + '2', bni_name: '' }]);
+  dir.link(dbm.db.prepare('SELECT id FROM chapters_directory WHERE page_url = ?').get(url + '2').id, g2.id);
+  const p2 = lead.plan(dbm, groups, dir, g2.id);
+  assert.deepEqual(p2.people.map(p => [p.status, p.member_id || null]), [['existing', mid], ['name_taken', null]]);
+  lead.apply(dbm, groups, dir, g2.id);
+  assert.equal(dbm.getMemberById(mid).name, 'Existing Person');
+  assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM member_positions WHERE member_id = ?').get(mid).c, 1);
+});
+
+test('server: leadership is the owner\'s; the plan is read-only; POST needs confirm; creates members with admin positions', async () => {
+  const list = (await j('/api/owner/chapters', { headers: OWNER })).body;
+  const delta = list.find(r => r.name_he === 'דלתא');                              // linked to group 1 above; chair has no phone -> not creatable
+  for (const tok of [tokAdmin, tokMember]) {
+    assert.equal((await j('/api/owner/groups/1/leadership', { headers: { Authorization: 'Bearer ' + tok } })).status, 403);
+    assert.equal((await j('/api/owner/groups/1/leadership', { method: 'POST', headers: { Authorization: 'Bearer ' + tok }, body: { confirm: true } })).status, 403);
+  }
+  assert.equal((await j('/api/owner/groups/1/leadership', { method: 'POST', headers: OWNER, body: {} })).status, 400);
+  const plan1 = (await j('/api/owner/groups/1/leadership', { headers: OWNER })).body;
+  assert.equal(plan1.people[0].status, 'no_phone'); assert.equal(plan1.todo, 0);
+  const beta = list.find(r => r.name_he === 'בטא Beta'); const gid = beta.group_id;
+  const before = dbm.db.prepare('SELECT COUNT(*) c FROM members WHERE group_id = ?').get(gid).c;
+  assert.equal((await j(`/api/owner/groups/${gid}/leadership`, { headers: OWNER })).body.todo, 2);   // chair + treasurer (vice is empty)
+  assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM members WHERE group_id = ?').get(gid).c, before);
+  const done = (await j(`/api/owner/groups/${gid}/leadership`, { method: 'POST', headers: OWNER, body: { confirm: true } })).body;
+  assert.deepEqual([done.created, done.positioned], [2, 2]);
+  const admins = dbm.db.prepare(`SELECT m.name FROM members m JOIN member_positions mp ON mp.member_id = m.id JOIN positions p ON p.id = mp.position_id
+    WHERE m.group_id = ? AND p.grants_admin = 1 ORDER BY m.name`).all(gid).map(r => r.name);
+  assert.deepEqual(admins, ['אבי שמש', 'נועה גל'].sort());
+  assert.equal(delta.group_id, 1);
+});
+
 test('server: stop', () => { server.kill(); waha.close(); });
