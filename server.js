@@ -1019,8 +1019,10 @@ app.put('/api/members/:id/socials', (req, res) => {
 
 // ─── Member passwords (task 18): rollout and re-issue. Admin of the group (own group) or the owner (X-Group-Id) ───
 const passwordReply = (res, out) => (out.error ? res.status(out.code || 400).json({ error: out.error, status: out.status }) : res.json(out));
-app.post('/api/passwords/send', async (req, res) => passwordReply(res, await passwordMailer.start(req.groupId)));
-app.get('/api/passwords/status', (req, res) => res.json(passwordMailer.status(req.groupId)));
+// The bulk rollout is the owner's: group admins cannot start it (the button lives in the owner panel only).
+const ownerOnly = (req, res, next) => { const id = auth.identify(req); return id && id.role === 'owner' ? next() : res.status(403).json({ error: 'forbidden: owner only' }); };
+app.post('/api/passwords/send', ownerOnly, async (req, res) => passwordReply(res, await passwordMailer.start(req.groupId)));
+app.get('/api/passwords/status', ownerOnly, (req, res) => res.json(passwordMailer.status(req.groupId)));
 app.post('/api/members/:id/password/send', async (req, res) => passwordReply(res, await passwordMailer.sendNew(req.groupId, Number(req.params.id))));
 
 app.get('/api/guests/active-count', (req, res) => {

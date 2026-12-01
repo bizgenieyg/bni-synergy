@@ -417,17 +417,21 @@ test('server: an admin of the group works in his group only; the position decide
 });
 
 test('server: rollout and re-issue through the API; no WhatsApp, no rollout; owner can do it for a group', async () => {
-  const ah = H(tokAdmin);
+  const ah = H(tokAdmin); const oh = ownerH(GA);
+  // the bulk rollout is the owner's: a group admin (and a member) cannot start it or read its progress
+  assert.equal((await j('/api/passwords/send', { method: 'POST', headers: ah })).status, 403);
+  assert.equal((await j('/api/passwords/status', { headers: ah })).status, 403);
+  assert.equal((await j('/api/passwords/send', { method: 'POST', headers: H(tokMember) })).status, 403);
   const fresh = newMember(groups.getGroup(GA), 'Fresh Person');
   wahaSessions[groups.getGroup(GA).waha_session] = 'SCAN_QR_CODE';
-  const no = await j('/api/passwords/send', { method: 'POST', headers: ah });
+  const no = await j('/api/passwords/send', { method: 'POST', headers: oh });
   assert.equal(no.status, 409); assert.equal(no.body.error, 'whatsapp_not_working');
   wahaSessions[groups.getGroup(GA).waha_session] = 'WORKING';
   wahaSent.length = 0;
-  const go = await j('/api/passwords/send', { method: 'POST', headers: ah });
+  const go = await j('/api/passwords/send', { method: 'POST', headers: oh });
   assert.equal(go.status, 200);
-  for (let i = 0; i < 40; i++) { const s = (await j('/api/passwords/status', { headers: ah })).body; if (s.job && s.job.state !== 'running') break; await wait(100); }
-  const st = (await j('/api/passwords/status', { headers: ah })).body;
+  for (let i = 0; i < 40; i++) { const s = (await j('/api/passwords/status', { headers: oh })).body; if (s.job && s.job.state !== 'running') break; await wait(100); }
+  const st = (await j('/api/passwords/status', { headers: oh })).body;
   assert.equal(st.job.state, 'done'); assert.equal(st.pending, 0);
   assert.equal(sentTo(fresh.phone).length, 1);
   assert.equal(sentTo(memberA.phone).length, 0);                           // had a password already: not messaged
@@ -448,6 +452,36 @@ test('server: rollout and re-issue through the API; no WhatsApp, no rollout; own
   assert.equal(sentTo(nb.phone).length, 1);
   assert.equal((await j(`/api/owner/groups/${GB}/passwords/send`, { method: 'POST', headers: ah })).status, 403);
   tokMember = (await login(GA, newPass)).body.token;
+});
+
+test('server: profile.html hole is closed - card changes need a session; reads stay public', async () => {
+  const id = memberA.id; const before = rowOf(id).profession;
+  const w = [['PATCH', `/api/members/${id}/profile`, { profession: 'Hacked' }], ['PUT', `/api/members/${id}/socials`, { socials: [{ platform: 'site', url: 'https://evil.test' }] }]];
+  for (const [method, url, body] of w) assert.equal((await j(url, { method, body })).status, 401, `${method} ${url} without a token`);
+  const photo = await fetch(`${base}/api/members/${id}/photo`, { method: 'POST', body: new FormData() });
+  assert.equal(photo.status, 401);
+  assert.equal(rowOf(id).profession, before);
+  // a member of ANOTHER group: the card is not in his group (404); another member of the same group: 403 (covered above)
+  const other = (await login(GB, 'BM100003')).body.token;
+  assert.equal((await j(`/api/members/${id}/profile`, { method: 'PATCH', headers: H(other), body: { profession: 'X' } })).status, 404);
+  assert.equal(rowOf(id).profession, before);
+  // public reads still work (member.html, voting.html, profile.html loading)
+  assert.equal((await j(`/api/members/${id}`)).status, 200);
+  assert.equal((await j(`/api/members/${id}/socials`)).status, 200);
+  assert.equal((await j('/api/members')).status, 200);
+});
+
+test('server: test mode switch is the owner\'s: group admin cannot, owner can; it changes where messages go', async () => {
+  const body = { test_mode: true };
+  assert.equal((await j(`/api/owner/groups/${GA}/test-mode`, { method: 'POST', headers: H(tokAdmin), body })).status, 403);
+  assert.equal((await j(`/api/owner/groups/${GA}/test-mode`, { method: 'POST', body })).status, 401);
+  assert.equal((await j(`/api/owner/groups/${GA}/test-mode`, { method: 'POST', headers: ownerH(), body: { test_mode: 'yes' } })).status, 400);
+  assert.equal((await j(`/api/owner/groups/${GA}/test-mode`, { method: 'POST', headers: ownerH(), body })).body.test_mode, 1);
+  assert.equal(groups.getGroup(GA).test_mode, 1);
+  assert.equal((await j('/api/owner/groups', { headers: ownerH() })).body.find(g => g.id === GA).test_mode, 1);
+  assert.equal((await j(`/api/owner/groups/${GA}/test-mode`, { method: 'POST', headers: ownerH(), body: { test_mode: false } })).body.test_mode, 0);
+  assert.equal(groups.getGroup(GA).test_mode, 0);
+  assert.equal((await j(`/api/owner/groups/999999/test-mode`, { method: 'POST', headers: ownerH(), body })).status, 404);
 });
 
 test('server: "Forgot password?" answers the same for a member, a stranger and nobody; sends only to the phone on the card', async () => {

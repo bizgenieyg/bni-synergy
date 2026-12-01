@@ -25,15 +25,13 @@ const PUBLIC_ROUTES = [
   // public catalog + settings (members-catalog.html, guest.html)
   ['GET',  '/api/catalog'],
   ['GET',  '/api/settings'],
-  // member self-service pages (member.html, voting.html, profile.html).
-  // KNOWN RISK: no per-member auth yet, any visitor can edit a profile by id.
+  // member self-service pages (member.html, voting.html, profile.html): READ only.
+  // Changing a card (profile, socials, photo) needs a session: a member edits only his own card (server.js), an admin
+  // of the group any card of his group. Since task 18 these writes are NOT public.
   ['GET',   '/api/members'],
   ['GET',   '/api/members/:num'],
   ['GET',   '/api/members/:num/photo'],
-  ['POST',  '/api/members/:num/photo'],
   ['GET',   '/api/members/:num/socials'],
-  ['PUT',   '/api/members/:num/socials'],
-  ['PATCH', '/api/members/:num/profile'],
   // guest.html shows the presentation of the day
   ['GET',  '/api/presentations/:date'],
 ].map(([method, path]) => ({

@@ -341,6 +341,12 @@
 <script src="/group.js"></script>
 <script>
   const memberId = new URLSearchParams(location.search).get('id');
+  // Changes need a session (task 18): the member signs in at /login (group + personal password) and edits his own card.
+  let TOKEN = '';
+  try { TOKEN = localStorage.getItem('admin_token') || ''; } catch {}
+  if (!TOKEN) location.replace('/login');
+  const authH = (h = {}) => ({ ...h, Authorization: 'Bearer ' + TOKEN });
+  const denied = r => { if (r.status === 401) { try { localStorage.removeItem('admin_token'); } catch {} location.replace('/login'); return true; } return false; };
 
   const PLATFORMS = [
     { value: 'instagram', label: 'Instagram'  },
@@ -444,7 +450,8 @@
     formData.append('photo', file);
 
     try {
-      const r    = await fetch(`/api/members/${memberId}/photo`, { method: 'POST', body: formData });
+      const r    = await fetch(`/api/members/${memberId}/photo`, { method: 'POST', headers: authH(), body: formData });
+      if (denied(r)) return;
       const data = await r.json();
       if (data.url) {
         setPhoto(data.url + '?t=' + Date.now()); // cache-bust
@@ -484,16 +491,17 @@
       const [r1, r2] = await Promise.all([
         fetch(`/api/members/${memberId}/profile`, {
           method:  'PATCH',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authH({ 'Content-Type': 'application/json' }),
           body:    JSON.stringify({ profession, phone, birthday }),
         }),
         fetch(`/api/members/${memberId}/socials`, {
           method:  'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authH({ 'Content-Type': 'application/json' }),
           body:    JSON.stringify({ socials }),
         }),
       ]);
 
+      if (denied(r1)) return;
       const data = await r1.json();
 
       if (data.success) {

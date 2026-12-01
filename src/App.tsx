@@ -1898,7 +1898,6 @@ function MembersSection() {
         </div>
       ) : (
         <>
-      {!ro && <PasswordsPanel onDone={load} />}
       {pwMsg && <p className="text-sm text-gray-600">{pwMsg}</p>}
       <div className="flex gap-3 items-center">
         <div className="relative flex-1">
@@ -2880,6 +2879,7 @@ function GroupSettingsSection() {
     <div className="space-y-5 max-w-2xl">
       <h1 className="text-2xl font-bold text-gray-900">{t('ui.groupSettings')}</h1>
       {OWNER_PAGE && <ReadinessPanel />}
+      {OWNER_PAGE && <TestModePanel />}
 
       <fieldset disabled={ro} className="space-y-5 min-w-0 border-0 p-0 m-0">
       <div className="bg-white rounded-2xl p-5 shadow-sm space-y-4">
@@ -3048,6 +3048,39 @@ function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreat
 }
 
 interface Readiness { items: { key: string; ok: boolean; detail?: string }[]; optional: { guest_history: number; payment: boolean }; ready: boolean; missing: string[] }
+
+// Test mode of a group (owner only): every message of the group (BNI Connect letters, passwords) goes to the test phone.
+function TestModePanel() {
+  const { t } = useTranslation()
+  const { current } = useGroups()
+  const [on, setOn] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState(false)
+  const gid = current?.id
+  useEffect(() => {
+    if (!gid) return
+    api('/api/owner/groups').then(r => r.json()).then((l: { id: number; test_mode: number }[]) => { const g = l.find(x => x.id === gid); if (g) setOn(!!g.test_mode) }).catch(() => {})
+  }, [gid])
+  if (!current || on === null) return null
+  const toggle = async () => {
+    const next = !on
+    if (!next && !window.confirm(t('ui.testModeOffConfirm', { name: current.name }))) return
+    setBusy(true)
+    const r = await api(`/api/owner/groups/${gid}/test-mode`, { method: 'POST', body: JSON.stringify({ test_mode: next }) })
+    if (r.ok) setOn(next)
+    setBusy(false)
+  }
+  return (
+    <div className={cn('rounded-2xl p-4 shadow-sm flex items-center gap-3 flex-wrap', on ? 'bg-amber-50 border border-amber-200' : 'bg-white')}>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold text-gray-800">{t('ui.testMode')}: {on ? t('ui.testModeOn') : t('ui.testModeOff')}</p>
+        <p className="text-xs text-gray-500 mt-0.5">{on ? t('ui.testModeOnHint') : t('ui.testModeOffHint')}</p>
+      </div>
+      <button onClick={toggle} disabled={busy} className="text-xs px-4 py-2 rounded-xl font-medium disabled:opacity-50 bg-gray-100 hover:bg-gray-200">
+        {on ? t('ui.testModeTurnOff') : t('ui.testModeTurnOn')}
+      </button>
+    </div>
+  )
+}
 
 function ReadinessPanel() {
   const { t } = useTranslation()

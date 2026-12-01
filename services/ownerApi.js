@@ -14,7 +14,7 @@ function createOwnerRouter(deps) {
   const { db, groups } = deps;
   const r = express.Router();
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
-  const fmt = g => ({ id: g.id, slug: g.slug, name: g.name, status: g.status, default_language: g.default_language, waha_session: g.waha_session });
+  const fmt = g => ({ id: g.id, slug: g.slug, name: g.name, status: g.status, default_language: g.default_language, waha_session: g.waha_session, test_mode: g.test_mode ? 1 : 0 });
 
   // the group of the route (:id): 404 for an unknown one
   r.param('id', (req, res, next, id) => {
@@ -90,6 +90,16 @@ function createOwnerRouter(deps) {
     if (out.fileError) return res.status(400).json({ error: out.fileError });
     if (commit) console.log(`[Import] group ${req.ownerGroup.id}: ${kind} created ${out.created}, duplicates ${out.counts.duplicate}, errors ${out.counts.error}`);
     res.json(out);
+  });
+
+  // Test mode of a group: every message of the group (BNI Connect letters, passwords) goes to MAIL_INTAKE_TEST_PHONE.
+  // Body { test_mode: true | false }. Owner only (this router).
+  r.post('/groups/:id/test-mode', (req, res) => {
+    const v = req.body && req.body.test_mode;
+    if (typeof v !== 'boolean') return res.status(400).json({ error: 'test_mode: true or false' });
+    db.db.prepare('UPDATE groups SET test_mode = ? WHERE id = ?').run(v ? 1 : 0, req.ownerGroup.id);
+    console.log(`[Owner] group ${req.ownerGroup.id}: test_mode ${v ? 'ON' : 'OFF'}`);
+    res.json({ success: true, test_mode: v ? 1 : 0 });
   });
 
   // Password rollout of a group (task 18): same engine as the group admin's button.

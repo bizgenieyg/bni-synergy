@@ -61,8 +61,7 @@ const PUBLIC = [
   ['GET', '/api/guests/abc123/public'], ['POST', '/api/guests/abc123/confirm'],
   ['POST', '/api/voting'], ['GET', '/api/voting/status'], ['GET', '/api/catalog'],
   ['GET', '/api/members?active=true'], ['GET', '/api/members/7'], ['GET', '/api/members/7/photo'],
-  ['POST', '/api/members/7/photo'], ['GET', '/api/members/7/socials'], ['PUT', '/api/members/7/socials'],
-  ['PATCH', '/api/members/7/profile'],
+  ['GET', '/api/members/7/socials'],
   ['GET', '/api/presentations/30%2F11%2F26'],
   ['GET', '/api/settings'],
 ];
@@ -173,12 +172,19 @@ test('every PUBLIC_ROUTES entry exists in server.js (nothing extra is public)', 
   }
 });
 
+test('card changes (profile, socials, photo) are not public routes', () => {
+  for (const [m, u] of [['PATCH', '/api/members/7/profile'], ['PUT', '/api/members/7/socials'], ['POST', '/api/members/7/photo']]) {
+    assert.equal(g.isPublicRoute(m, u), false, `${m} ${u}`);
+  }
+});
+
 test('public pages only call public API routes (admin.html / presentations.html editors excluded)', () => {
   for (const f of ['guest', 'confirm', 'member', 'members-catalog', 'profile', 'voting']) {
     const html = fs.readFileSync(path.join(ROOT, 'public', `${f}.html`), 'utf8');
     for (const m of html.matchAll(/\/api\/[A-Za-z0-9_\-/${}.]*/g)) {
       const url = m[0].replace(/\$\{[^}]*\}/g, '7').replace(/\/+$/, '');
-      const ok = ['GET', 'POST', 'PUT', 'PATCH'].some(me => g.isPublicRoute(me, url));
+      // profile.html writes the member's own card with his session token (task 18): those writes are NOT public, reads are
+      const ok = ['GET', 'POST', 'PUT', 'PATCH'].some(me => g.isPublicRoute(me, url)) || (f === 'profile' && /^\/api\/members\/7\/profile$/.test(url));
       assert.ok(ok, `${f}.html calls ${m[0]} which is not public`);
     }
   }

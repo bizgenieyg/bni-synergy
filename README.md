@@ -122,7 +122,7 @@ WAHA_SESSION=bni-synergy
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Service account email |
 | `GOOGLE_PRIVATE_KEY` | Private key from service account JSON |
 | `WAHA_URL` | WAHA server URL (default: `http://localhost:3001`) |
-| `MAIL_INTAKE_TEST_PHONE` | Phone that receives BNI Connect letter messages for groups with `groups.test_mode = 1` (group 1 only, no UI): both messages go there with a service line. Groups with `test_mode = 0` are live |
+| `MAIL_INTAKE_TEST_PHONE` | Phone that receives BNI Connect letter messages for groups with `groups.test_mode = 1` (switch in the owner panel, group card; group 1 stays on): both messages go there with a service line. Groups with `test_mode = 0` are live |
 | `WAHA_SESSION` | WAHA session name (default: `default`) |
 | `DB_PATH` | SQLite file path (default: `./data/guests.db`) |
 
@@ -250,7 +250,7 @@ session sends to `/login`. The owner still signs in only on `/owner` (`OWNER_PAS
   The session token (30 days, signed, no password inside) carries member and group; the group is never taken from the browser.
   - member: reads everything in his group, changes only his own card (profession, birthday, socials, photo); any other write is a
     403; no WhatsApp pairing; the editing buttons are hidden in the UI.
-  - admin: everything in his group except creating groups, activating, importing (owner) and `test_mode`.
+  - admin: everything in his group except creating groups, activating, importing (owner), `test_mode` and the bulk password rollout (buttons of the owner panel only; an admin can still re-issue the password of ONE member). Card changes (profile, socials, photo) always need a session: `profile.html` sends to `/login` first.
   - a record of another group by id is a 404, another `X-Group-Id` is a 403.
 - **Rollout**: "Generate and send passwords" (admin of the group, or the owner on the group card) sends to the active members who have
   none, only while the group's WhatsApp is `WORKING`: batches of 10, 10-50 s between messages, 5-10 min between batches, progress in
