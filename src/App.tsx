@@ -278,7 +278,7 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
 
 // Who is signed in (task 18): a member sees everything of his group but changes only his own card, so every
 // editing control is hidden for him (the server refuses the writes anyway).
-interface Me { role: 'owner' | 'admin' | 'member'; legacy: boolean; member_id: number | null; group_id: number | null; name: string | null }
+interface Me { role: 'owner' | 'admin' | 'member'; member_id: number | null; group_id: number | null; name: string | null }
 const MeCtx = createContext<{ me: Me | null; profileSignal: number; openProfile: () => void }>({ me: null, profileSignal: 0, openProfile: () => {} })
 const useMe = () => useContext(MeCtx).me
 const useRO = () => useContext(MeCtx).me?.role === 'member'
@@ -366,14 +366,6 @@ function Sidebar({ section, collapsed, onNav, onCollapse, onLogout, wahaOk, onWa
         </button>
       </div>
       <nav className="flex-1 py-3 overflow-y-auto overflow-x-hidden">
-        {ro && mectx.me?.member_id && (
-          <button onClick={mectx.openProfile} title={collapsed ? t('ui.myProfile') : undefined}
-            className="mx-3 mb-3 flex items-center gap-2 px-3 py-2.5 rounded-xl text-white text-sm font-semibold"
-            style={{ background: RED, width: collapsed ? 'auto' : 'calc(100% - 1.5rem)' }}>
-            <UserCheck size={16} className="flex-shrink-0" />
-            {!collapsed && <span className="whitespace-nowrap">{t('ui.myProfile')}</span>}
-          </button>
-        )}
         {NAV.map(item => (
           <button key={item.id} onClick={() => onNav(item.id)} title={collapsed ? item.label : undefined}
             className={cn('w-full flex items-center gap-3 px-4 py-2.5 text-sm font-medium transition-all',
@@ -549,8 +541,9 @@ function DatePickerInput({ value, onChange, placeholder = 'DD/MM/YY' }:
 
 // ─── Member Edit Modal ───────────────────────────────────────────────────────
 
-function MemberModal({ member, positions, assigned, onClose, onSaved, self = false }:
-  { member: Member | null; positions: PositionDef[]; assigned: PositionAssignment[]; onClose: () => void; onSaved: (m: Member) => void; self?: boolean }) {
+function MemberModal({ member, positions, assigned, onClose, onSaved, readOnlyRole = false }:
+  { member: Member | null; positions: PositionDef[]; assigned: PositionAssignment[]; onClose: () => void; onSaved: (m: Member, wasNew?: boolean) => void; readOnlyRole?: boolean }) {
+  const self = false   // task 18: the group-password role edits ANY card (phone included); positions, activity and history are the admins'
   const { t, i18n } = useTranslation()
   const [selPos, setSelPos] = useState<Record<number, { on: boolean; head: boolean }>>(() =>
     Object.fromEntries(assigned.map(a => [a.position_id, { on: true, head: !!a.is_head }])))
@@ -630,14 +623,14 @@ function MemberModal({ member, positions, assigned, onClose, onSaved, self = fal
         body: JSON.stringify({ socials }),
       })
 
-      if (positions.length && !self) {
+      if (positions.length && !readOnlyRole) {
         await api(`/api/members/${savedMember.id}/positions`, {
           method: 'PUT',
           body: JSON.stringify({ positions: Object.entries(selPos).filter(([, v]) => v.on).map(([id, v]) => ({ position_id: Number(id), is_head: v.head ? 1 : 0 })) }),
         })
       }
 
-      onSaved(savedMember)
+      onSaved(savedMember, isNew)
     } finally {
       setSaving(false)
     }
@@ -727,10 +720,10 @@ function MemberModal({ member, positions, assigned, onClose, onSaved, self = fal
             </div>
             {field('phone', t('memberModal.phoneLabel'), t('memberModal.phonePlaceholder'))}
             {field('birthday', t('memberModal.birthdayLabel'), t('memberModal.birthdayPlaceholder'))}
-            {!self && <div className="col-span-2">{field('active', t('memberModal.statusLabel'))}</div>}
+            {!readOnlyRole && <div className="col-span-2">{field('active', t('memberModal.statusLabel'))}</div>}
           </div>
 
-          {positions.length > 0 && !self && (
+          {positions.length > 0 && !readOnlyRole && (
             <div className="border-t border-gray-100 pt-4 mb-5">
               <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">{t('ui.positions')}</p>
               <div className="space-y-2">
@@ -811,7 +804,9 @@ function MemberModal({ member, positions, assigned, onClose, onSaved, self = fal
             )}
           </div>
 
-          <div className="flex gap-2">
+          {!isNew && member && !readOnlyRole && <ChangeHistory memberId={member.id} />}
+
+          <div className="flex gap-2 mt-3">
             <button onClick={save} disabled={saving || !form.name}
               className="flex-1 py-2.5 rounded-xl text-white text-sm font-medium disabled:opacity-50"
               style={{ background: RED }}>
@@ -1647,8 +1642,9 @@ function GuestsSection() {
 const fmtDay = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? '—' : d.toLocaleDateString('ru-RU', { timeZone: 'Asia/Jerusalem' }) }
 
 interface PwStatus {
-  members: number; with_password: number; logged_in: number; pending: number
-  job: { state: string; total: number; sent: number; failed: number; done: number; batch: number; batches: number; waiting: string | null; next_at: string | null; errors: { member_id: number; error: string }[]; reason: string | null } | null
+  members: number; admins: number; with_password: number; logged_in: number; pending: number
+  group_password: { set: boolean; set_at: string | null; version: number; sent: number; pending: number; logins: { days7: number; days30: number } }
+  job: { kind: string; state: string; total: number; sent: number; failed: number; done: number; batch: number; batches: number; waiting: string | null; next_at: string | null; errors: { member_id: number; error: string }[]; reason: string | null } | null
   warnings: { at: string; reason: string }[]
 }
 
@@ -1687,7 +1683,7 @@ function PasswordsPanel({ onDone }: { onDone?: () => void }) {
     <div className="bg-white rounded-2xl p-4 shadow-sm space-y-2">
       <div className="flex items-center gap-3 flex-wrap">
         <KeyRound size={16} className="text-gray-400" />
-        <span className="text-sm text-gray-700">{t('members.pwSummary', { sent: st.with_password, total: st.members, logged: st.logged_in })}</span>
+        <span className="text-sm text-gray-700">{t('members.pwAdminsSummary', { sent: st.with_password, total: st.admins, logged: st.logged_in })}</span>
         <button onClick={start} disabled={running || st.pending === 0}
           className="ml-auto text-xs px-4 py-2 rounded-xl text-white font-medium disabled:opacity-40" style={{ background: RED }}>
           {t('members.sendPasswords')}{st.pending > 0 ? ` (${st.pending})` : ''}
@@ -1701,7 +1697,122 @@ function PasswordsPanel({ onDone }: { onDone?: () => void }) {
         </p>
       )}
       {err && <p className="text-xs text-red-600">{err}</p>}
+      {st.logged_in === 0 && <p className="text-xs text-amber-700">⚠️ {t('members.pwNoAdminSignedIn')}</p>}
       {st.warnings.map((w, i) => <p key={i} className="text-xs text-amber-700">⚠️ {w.reason}</p>)}
+    </div>
+  )
+}
+
+// The password of the group (task 18): Show, send to all, change and send to all, sign-in counter. Admins and the owner.
+function GroupPasswordPanel() {
+  const { t } = useTranslation()
+  const ro = useRO()
+  const [st, setSt] = useState<PwStatus | null>(null)
+  const [shown, setShown] = useState<string | null>(null)
+  const [err, setErr] = useState('')
+  const wasRunning = useRef(false)
+  const load = useCallback(async () => {
+    const r = await api('/api/passwords/status')
+    if (r.ok) setSt(await r.json())
+  }, [])
+  useEffect(() => { if (!ro) load() }, [ro, load])
+  const running = st?.job?.state === 'running'
+  useEffect(() => {
+    if (running) wasRunning.current = true
+    else if (wasRunning.current) wasRunning.current = false
+    if (!running) return
+    const id = setInterval(load, 3000)
+    return () => clearInterval(id)
+  }, [running, load])
+  const call = async (url: string) => {
+    setErr('')
+    const r = await api(url, { method: 'POST' })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) setErr(d.error === 'whatsapp_not_working' ? t('members.pwNoWhatsapp', { status: d.status || '' }) : (d.error || `HTTP ${r.status}`))
+    setShown(null); load()
+  }
+  const show = async () => {
+    if (shown !== null) { setShown(null); return }
+    const r = await api('/api/group-password')
+    const d = await r.json().catch(() => ({}))
+    setShown(r.ok && d.password ? d.password : '')
+  }
+  if (ro || !st) return null
+  const gp = st.group_password
+  const job = st.job
+  const wait = job?.next_at ? Math.max(0, Math.round((new Date(job.next_at).getTime() - Date.now()) / 1000)) : 0
+  return (
+    <div className="bg-white rounded-2xl p-4 shadow-sm space-y-2">
+      <div className="flex items-center gap-2"><KeyRound size={16} className="text-gray-400" /><h3 className="font-semibold text-gray-800 text-sm">{t('members.gpTitle')}</h3></div>
+      <p className="text-xs text-gray-500">{t('members.gpHint')}</p>
+      {!gp.set ? (
+        <button onClick={() => call('/api/group-password/init')} className="text-xs px-4 py-2 rounded-xl text-white font-medium" style={{ background: RED }}>{t('members.gpInit')}</button>
+      ) : (
+        <>
+          <div className="flex items-center gap-3 flex-wrap">
+            <button onClick={show} className="text-xs px-3 py-2 rounded-xl border border-gray-200 bg-white text-gray-700 hover:border-gray-300">{shown !== null ? t('members.gpHide') : t('members.gpShow')}</button>
+            {shown !== null && <code dir="ltr" className="text-sm bg-gray-100 rounded-lg px-3 py-1.5 select-all">{shown || '—'}</code>}
+          </div>
+          <p className="text-xs text-gray-500">{t('members.gpSummary', { sent: gp.sent, total: st.members })} · {t('members.gpLogins', { d7: gp.logins.days7, d30: gp.logins.days30 })}</p>
+          <div className="flex gap-2 flex-wrap">
+            <button disabled={running || gp.pending === 0} onClick={() => { if (window.confirm(t('members.gpSendAllConfirm'))) call('/api/group-password/send') }}
+              className="text-xs px-4 py-2 rounded-xl text-white font-medium disabled:opacity-40" style={{ background: RED }}>
+              {t('members.gpSendAll')}{gp.pending > 0 ? ` (${gp.pending})` : ''}
+            </button>
+            <button disabled={running} onClick={() => { if (window.confirm(t('members.gpChangeConfirm'))) call('/api/group-password/change') }}
+              className="text-xs px-4 py-2 rounded-xl border border-red-200 text-red-700 bg-white font-medium disabled:opacity-40">
+              {t('members.gpChange')}
+            </button>
+          </div>
+        </>
+      )}
+      {job && job.kind === 'group' && (
+        <p className="text-xs text-gray-500">
+          {running ? t('members.pwProgress', { done: job.done, total: job.total, batch: job.batch, batches: job.batches }) : t('members.pwFinished', { sent: job.sent, failed: job.failed })}
+          {running && job.waiting && ` — ${t(job.waiting === 'batch' ? 'members.pwWaitBatch' : 'members.pwWaitMessage', { sec: wait })}`}
+          {job.state === 'aborted' && <span className="text-red-600"> — {t('members.pwAborted')}{job.reason ? `: ${job.reason}` : ''}</span>}
+        </p>
+      )}
+      {err && <p className="text-xs text-red-600">{err}</p>}
+    </div>
+  )
+}
+
+// History of a card with "Revert" for every change (admins and the owner only).
+interface ChangeRow { id: number; field: string; old_value: string; new_value: string; at: string; by: { kind: string; name?: string; ip?: string }; reverted: boolean; is_revert: boolean; revertible: boolean }
+function ChangeHistory({ memberId }: { memberId: number }) {
+  const { t } = useTranslation()
+  const [rows, setRows] = useState<ChangeRow[] | null>(null)
+  const [msg, setMsg] = useState('')
+  const load = useCallback(async () => {
+    const r = await api(`/api/members/${memberId}/changes`)
+    if (r.ok) setRows(await r.json())
+  }, [memberId])
+  useEffect(() => { load() }, [load])
+  const revert = async (id: number) => {
+    const r = await api(`/api/member-changes/${id}/revert`, { method: 'POST' })
+    const d = await r.json().catch(() => ({}))
+    setMsg(r.ok ? t('members.revertDone') : (d.error || `HTTP ${r.status}`)); load()
+  }
+  const who = (b: ChangeRow['by']) => b.kind === 'admin' ? (b.name || 'admin') : b.kind === 'group_password' ? `${t('members.byGroupPassword')}${b.ip ? ` (${b.ip})` : ''}` : t('members.byOwner')
+  const val = (f: string, v: string) => f === 'socials' ? `${(() => { try { return JSON.parse(v || '[]').length } catch { return 0 } })()} ×` : f === 'active' ? (v === '1' ? t('common.active') : t('common.inactive')) : (v || '—')
+  return (
+    <div className="mt-4 border-t border-gray-100 pt-3">
+      <h4 className="text-xs font-semibold text-gray-500 mb-2">{t('members.historyTitle')}</h4>
+      {rows && rows.length === 0 && <p className="text-xs text-gray-400">{t('members.historyEmpty')}</p>}
+      <div className="space-y-1.5 max-h-48 overflow-y-auto">
+        {(rows || []).map(c => (
+          <div key={c.id} className={cn('text-xs flex items-start gap-2', c.reverted && 'opacity-50')}>
+            <div className="flex-1 min-w-0">
+              <span className="font-medium text-gray-700">{t(`members.fieldNames.${c.field}`)}</span>
+              {c.field === 'created' ? <> — {t('members.created')}</> : <>: <span className="text-gray-400 line-through break-all">{val(c.field, c.old_value)}</span> → <span className="text-gray-700 break-all">{val(c.field, c.new_value)}</span></>}
+              <div className="text-gray-400">{fmtDay(c.at)} · {who(c.by)}{c.reverted ? ` · ${t('members.reverted')}` : ''}</div>
+            </div>
+            {c.revertible && <button onClick={() => revert(c.id)} className="px-2 py-1 rounded-lg border border-gray-200 text-gray-600 hover:border-gray-300 flex-shrink-0">{t('members.revert')}</button>}
+          </div>
+        ))}
+      </div>
+      {msg && <p className="text-xs text-gray-500 mt-1">{msg}</p>}
     </div>
   )
 }
@@ -1751,7 +1862,17 @@ function MembersSection() {
 
   useEffect(() => { load() }, [load])
 
-  const onSaved = (saved: Member) => {
+  const [justAdded, setJustAdded] = useState<Member | null>(null)
+  const [gpMsg, setGpMsg] = useState('')
+  const sendGroupPassword = async (m: Member) => {
+    setGpMsg('')
+    const r = await api(`/api/members/${m.id}/group-password/send`, { method: 'POST' })
+    const d = await r.json().catch(() => ({}))
+    if (r.ok) { setGpMsg(t('members.gpSentTo', { name: m.name })); setJustAdded(null) }
+    else setGpMsg(d.error === 'whatsapp_not_working' ? t('members.pwNoWhatsapp', { status: d.status || '' }) : d.error === 'too_soon' ? t('members.gpTooSoon') : (d.error || `HTTP ${r.status}`))
+  }
+  const onSaved = (saved: Member, wasNew = false) => {
+    if (wasNew) setJustAdded(saved)
     setMembers(ms => {
       const idx = ms.findIndex(m => m.id === saved.id)
       return idx >= 0 ? ms.map(m => m.id === saved.id ? saved : m) : [...ms, saved]
@@ -1799,15 +1920,6 @@ function MembersSection() {
     load()
   }
 
-  // "My profile" in the sidebar: open the member's own card once the list is loaded
-  const lastSignal = useRef(0)
-  useEffect(() => {
-    if (!ro || mectx.profileSignal === lastSignal.current || loading) return
-    lastSignal.current = mectx.profileSignal
-    const mine = members.find(x => x.id === mectx.me?.member_id)
-    if (mine) setEditingMember(mine)
-  }, [ro, mectx.profileSignal, mectx.me, members, loading])
-
   const displayed = members
     .filter(m => !onlyNeverLoggedIn || (m.active && !m.last_login_at))
     .filter(m => showInactive || m.active)
@@ -1818,6 +1930,17 @@ function MembersSection() {
       {orderToast && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-5 py-3 rounded-xl text-sm shadow-lg z-50 whitespace-nowrap">
           {orderToast}
+        </div>
+      )}
+
+      {(justAdded || gpMsg) && (
+        <div className="bg-white rounded-2xl p-4 shadow-sm flex items-center gap-3 flex-wrap">
+          {justAdded && <span className="text-sm text-gray-700">{t('members.gpAdded', { name: justAdded.name })}</span>}
+          {justAdded && <button onClick={() => sendGroupPassword(justAdded)} className="text-xs px-3 py-2 rounded-xl border border-gray-200 bg-white text-gray-700 hover:border-gray-300 flex items-center gap-1.5">
+            <KeyRound size={13} /> {t('members.gpSendOne')}
+          </button>}
+          {gpMsg && <span className="text-xs text-gray-600">{gpMsg}</span>}
+          <button onClick={() => { setJustAdded(null); setGpMsg('') }} className="ml-auto p-1 rounded hover:bg-gray-100 text-gray-300"><X size={14} /></button>
         </div>
       )}
 
@@ -1845,10 +1968,10 @@ function MembersSection() {
               className="text-xs px-3 py-2 rounded-xl border border-gray-200 bg-white text-gray-600 hover:border-gray-300 flex items-center gap-1.5">
               <Download size={13} />
             </button>
-            {!ro && <button onClick={() => setEditingMember(null)}
+            <button onClick={() => setEditingMember(null)}
               className="text-xs px-4 py-2 rounded-xl text-white flex items-center gap-1.5" style={{ background: RED }}>
               <Plus size={14} /> {t('members.addMember')}
-            </button>}
+            </button>
           </>}
           {reordering && <>
             <button onClick={exitReorder}
@@ -1961,15 +2084,19 @@ function MembersSection() {
                   </td>}
                   <td className="px-4 py-2.5">
                     <div className="flex gap-1">
-                      {(!ro || m.id === mectx.me?.member_id) && <button onClick={() => setEditingMember(m)}
-                        className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600" title={ro ? t('ui.myProfile') : t('members.editTitle')}>
+                      <button onClick={() => setEditingMember(m)}
+                        className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600" title={t('members.editTitle')}>
                         <Edit2 size={14} />
-                      </button>}
+                      </button>
+                      {m.active ? <button onClick={() => sendGroupPassword(m)}
+                        className="p-1.5 rounded-lg hover:bg-amber-50 text-gray-400 hover:text-amber-600" title={t('members.gpSendOne')}>
+                        <KeyRound size={14} />
+                      </button> : null}
                       {!ro && <button onClick={() => setInviteModal(m)}
                         className="p-1.5 rounded-lg hover:bg-blue-50 text-gray-400 hover:text-blue-600" title={t('members.inviteTitle')}>
                         <UserCheck size={14} />
                       </button>}
-                      {!ro && <button onClick={() => toggleActive(m)}
+                      {(m.active || !ro) && <button onClick={() => toggleActive(m)}
                         className={cn('p-1.5 rounded-lg text-gray-400 transition-colors',
                           m.active ? 'hover:bg-red-50 hover:text-red-500' : 'hover:bg-green-50 hover:text-green-500')}
                         title={m.active ? t('members.deactivate') : t('members.activate')}>
@@ -1997,7 +2124,7 @@ function MembersSection() {
             assigned={editingMember ? (assignments[editingMember.id] || []) : []}
             onClose={() => setEditingMember(undefined)}
             onSaved={onSaved}
-            self={ro}
+            readOnlyRole={ro}
           />
         )}
         {inviteModal && (
@@ -2960,6 +3087,7 @@ function GroupSettingsSection() {
         {msg && <span className={cn('text-sm', msg.ok ? 'text-green-600' : 'text-red-600')}>{msg.text}</span>}
       </div>}
 
+      <GroupPasswordPanel />
       {OWNER_PAGE && <PasswordsPanel />}
 
       {OWNER_PAGE && <ImportPanel kind="members" />}
@@ -3700,9 +3828,6 @@ function AdminApp({ owner }: { owner?: OwnerOpen }) {
             </motion.div>
           )}
         </AnimatePresence>
-        {me?.legacy && (
-          <div className="bg-amber-100 text-amber-900 text-sm px-5 py-2.5 font-medium">⚠️ {t('ui.legacyAdminBanner')}</div>
-        )}
         <div className="p-3 sm:p-6 max-w-7xl mx-auto">
           <AnimatePresence mode="wait">
             <motion.div key={section} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}

@@ -76,6 +76,7 @@ function createOwnerRouter(deps) {
       if (up.error) console.warn(`[Groups] group ${group.id}: directory defaults not applied: ${up.error}`);
       else group = groups.getGroup(group.id);
     }
+    if (deps.passwords && deps.passwords.initGroupPassword) deps.passwords.initGroupPassword(group.id);   // every group has the password of the group from the start (an admin sees it with "Show")
     if (chapter) { chapters.link(chapter.id, group.id); console.log(`[Chapters] group ${group.id} created from directory row ${chapter.id}`); }
     res.status(201).json({ group: fmt(group), wahaError: out.wahaError });
   });
@@ -163,7 +164,7 @@ function createOwnerRouter(deps) {
     res.json({ success: true, test_mode: v ? 1 : 0 });
   });
 
-  // Password rollout of a group (task 18): same engine as the group admin's button.
+  // Password rollout of the ADMINS of a group (task 18): personal passwords. The password of the group itself is managed by its admins.
   const reply = (res, out) => (out.error ? res.status(out.code || 400).json({ error: out.error, status: out.status }) : res.json(out));
   r.post('/groups/:id/passwords/send', async (req, res) => reply(res, await deps.passwords.start(req.ownerGroup.id)));
   r.get('/groups/:id/passwords/status', (req, res) => res.json(deps.passwords.status(req.ownerGroup.id)));

@@ -1036,6 +1036,28 @@ db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS uq_members_pw_next_lookup ON members(group_id, password_next_lookup) WHERE password_next_lookup IS NOT NULL AND active = 1;
   CREATE TABLE IF NOT EXISTS platform_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
 `);
+// Task 18 (password of the group): one shared password per group. `lookup` finds the group, `enc` (AES-256-GCM, GROUP_PASSWORD_KEY)
+// lets the system SEND the password to members; `version` grows with every change and ends every session of the old password.
+for (const [col, def] of [
+  ['group_password_lookup', 'TEXT'], ['group_password_enc', 'TEXT'], ['group_password_set_at', 'TEXT'],
+  ['group_password_version', 'INTEGER NOT NULL DEFAULT 1'],
+]) { try { db.exec(`ALTER TABLE groups ADD COLUMN ${col} ${def}`); } catch {} }
+db.exec(`
+  CREATE TABLE IF NOT EXISTS group_password_logins (id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER NOT NULL, at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_gp_logins ON group_password_logins(group_id, at);
+  CREATE TABLE IF NOT EXISTS group_password_sends (
+    group_id INTEGER NOT NULL, member_id INTEGER NOT NULL, version INTEGER NOT NULL, sent_at TEXT NOT NULL,
+    PRIMARY KEY (group_id, member_id, version)
+  );
+  CREATE TABLE IF NOT EXISTS member_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER NOT NULL, member_id INTEGER NOT NULL,
+    field TEXT NOT NULL, old_value TEXT, new_value TEXT, at TEXT NOT NULL,
+    by_kind TEXT NOT NULL,            -- 'admin' (by_member_id) | 'group_password' (ip) | 'owner'
+    by_member_id INTEGER, ip TEXT NOT NULL DEFAULT '',
+    reverted_at TEXT, reverted_by_member_id INTEGER, reverts_id INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_member_changes ON member_changes(group_id, member_id, id);
+`);
 // Task 17h: directory of BNI Israel chapters (reference data for the owner panel, filled by scripts/import-chapters.js).
 // Not a group's data: group_id is only the link to the group created from the row (NULL until then).
 db.exec(`
@@ -1075,7 +1097,7 @@ for (const g of db.prepare('SELECT id, default_language FROM groups').all()) req
 const getFlag = key => { const r = db.prepare('SELECT value FROM platform_flags WHERE key = ?').get(key); return r ? r.value : ''; };
 const setFlag = (key, value) => db.prepare('INSERT INTO platform_flags (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
 // A deactivated member loses the password (a re-activated one gets a new one): no stale secrets, no unique-index clashes.
-const SECRET_COLS = ['password_hash', 'password_lookup', 'password_next_hash', 'password_next_lookup'];
+const SECRET_COLS = ['password_hash', 'password_lookup', 'password_next_hash', 'password_next_lookup', 'group_password_lookup', 'group_password_enc'];
 const CLEAR_PW_SQL = "password_hash = NULL, password_lookup = NULL, password_set_at = NULL, password_sent_at = NULL, password_next_hash = NULL, password_next_lookup = NULL, password_next_at = NULL";
 
 module.exports = {

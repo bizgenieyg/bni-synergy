@@ -205,22 +205,50 @@ const TEMPLATES = {
 {group_name}`,
     password_new: `Здравствуйте, {member_name}!
 
-Это система вашей группы {group_name} (BNI). Теперь вход в систему — по личному паролю.
+Это система вашей группы {group_name} (BNI). Вы администратор группы, поэтому у вас есть личный пароль с полными правами.
 
-Ваш пароль: {password}
+Ваш личный пароль: {password}
 Группа при входе: {group_name}
 Вход: {login_link}
 
 Никому не пересылайте этот пароль.`,
     password_forgot: `Здравствуйте, {member_name}!
 
-Это система вашей группы {group_name} (BNI). Теперь вход в систему — по личному паролю.
+Это система вашей группы {group_name} (BNI). Вы запросили восстановление пароля.
 
-Ваш пароль: {password}
+Ваш новый личный пароль: {password}
 Группа при входе: {group_name}
 Вход: {login_link}
 
-Никому не пересылайте этот пароль.`,
+Прежний личный пароль работает, пока вы не войдёте с новым. Никому не пересылайте этот пароль.`,
+    password_group: `Здравствуйте, {member_name}!
+
+Это система вашей группы {group_name} (BNI). Пароль группы один для всех участников: с ним можно смотреть все разделы и править каталог участников.
+
+Пароль группы: {password}
+Группа при входе: {group_name}
+Вход: {login_link}
+
+Не пересылайте пароль за пределы группы.`,
+    password_group_admin: `Здравствуйте, {member_name}!
+
+Это система вашей группы {group_name} (BNI). Пароль группы один для всех участников: с ним можно смотреть все разделы и править каталог участников.
+
+Пароль группы: {password}
+Группа при входе: {group_name}
+Вход: {login_link}
+
+Важно: пароль группы даёт только права участника. Для прав администратора входите по своему личному паролю.
+
+Не пересылайте пароль за пределы группы.`,
+    password_group_changed: `Здравствуйте, {member_name}!
+
+Пароль группы {group_name} (BNI) изменён. Старый пароль больше не работает.
+
+Новый пароль группы: {password}
+Вход: {login_link}
+
+Не пересылайте пароль за пределы группы.`,
   },
   he: {
     guest_registration: `שלום {guest_first_name}! 👋
@@ -410,22 +438,50 @@ const TEMPLATES = {
 מאחלים הצלחה בעסקים ובריאות! 🥂`,
     password_new: `שלום {member_name},
 
-זו מערכת הקבוצה שלך {group_name} (BNI). מעכשיו הכניסה למערכת היא באמצעות סיסמה אישית.
+זו מערכת הקבוצה שלך {group_name} (BNI). אתה מנהל הקבוצה, ולכן יש לך סיסמה אישית עם הרשאות מלאות.
 
-הסיסמה שלך: {password}
+הסיסמה האישית שלך: {password}
 קבוצה בכניסה: {group_name}
 כניסה: {login_link}
 
 אל תעביר את הסיסמה הזו לאף אחד.`,
     password_forgot: `שלום {member_name},
 
-זו מערכת הקבוצה שלך {group_name} (BNI). מעכשיו הכניסה למערכת היא באמצעות סיסמה אישית.
+זו מערכת הקבוצה שלך {group_name} (BNI). ביקשת לשחזר סיסמה.
 
-הסיסמה שלך: {password}
+הסיסמה האישית החדשה שלך: {password}
 קבוצה בכניסה: {group_name}
 כניסה: {login_link}
 
-אל תעביר את הסיסמה הזו לאף אחד.`,
+הסיסמה האישית הקודמת תעבוד עד שתיכנס עם החדשה. אל תעביר את הסיסמה הזו לאף אחד.`,
+    password_group: `שלום {member_name},
+
+זו מערכת הקבוצה שלך {group_name} (BNI). סיסמת הקבוצה אחת לכל החברים: איתה אפשר לראות את כל החלקים ולערוך את מדריך החברים.
+
+סיסמת הקבוצה: {password}
+קבוצה בכניסה: {group_name}
+כניסה: {login_link}
+
+אל תעביר את הסיסמה מחוץ לקבוצה.`,
+    password_group_admin: `שלום {member_name},
+
+זו מערכת הקבוצה שלך {group_name} (BNI). סיסמת הקבוצה אחת לכל החברים: איתה אפשר לראות את כל החלקים ולערוך את מדריך החברים.
+
+סיסמת הקבוצה: {password}
+קבוצה בכניסה: {group_name}
+כניסה: {login_link}
+
+חשוב: סיסמת הקבוצה נותנת הרשאות של חבר בלבד. להרשאות מנהל היכנס עם הסיסמה האישית שלך.
+
+אל תעביר את הסיסמה מחוץ לקבוצה.`,
+    password_group_changed: `שלום {member_name},
+
+סיסמת הקבוצה {group_name} (BNI) שונתה. הסיסמה הישנה כבר לא עובדת.
+
+סיסמת הקבוצה החדשה: {password}
+כניסה: {login_link}
+
+אל תעביר את הסיסמה מחוץ לקבוצה.`,
   },
 };
 
@@ -450,6 +506,9 @@ const KEYS = {
   birthday:               { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name'] },
   password_new:           { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
   password_forgot:        { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
+  password_group:         { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
+  password_group_admin:   { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
+  password_group_changed: { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
 };
 // anti-spam variants: one of the enabled variants is picked at random for every guest
 for (let i = 1; i <= 7; i++) KEYS[`voting_v${i}`] = { to: 'guest', vars: [...GUEST, 'group_name', 'vote_link', ...MEET], variantOf: 'voting' };

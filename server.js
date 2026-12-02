@@ -9,6 +9,13 @@ if (!process.env.PASSWORD_PEPPER) {
   process.exit(1);
 }
 
+// The password of a group is stored encrypted (AES-256-GCM): the system must be able to send it to the members again.
+// Do not change this key after the group passwords were issued: they could not be read any more.
+if (!process.env.GROUP_PASSWORD_KEY) {
+  console.error('FATAL: GROUP_PASSWORD_KEY is not set. Set it in .env (openssl rand -hex 32) and restart (the server will not start without it).');
+  process.exit(1);
+}
+
 const express              = require('express');
 const cors                 = require('cors');
 const path                 = require('path');
@@ -128,42 +135,33 @@ app.use('/api', (req, res, next) => { const j = res.json.bind(res); res.json = b
 
 const crypto = require('crypto');
 const OWNER_PASSWORD = process.env.OWNER_PASSWORD || '';
-// The old shared ADMIN_PASSWORD (a group-1 admin) works until scripts/disable-legacy-admin.js sets the flag in the DB.
-// After that the variable may be removed from .env: the server then starts without it.
-const legacyDisabled = () => db.getFlag('legacy_admin_disabled') === '1';
-// Fail closed: the staff API must never run without a way to sign in.
-if (!process.env.ADMIN_PASSWORD && !legacyDisabled()) {
-  console.error('FATAL: ADMIN_PASSWORD is not set. Set it in .env and restart (the server will not start without it).');
-  process.exit(1);
-}
-const mauth = require('./services/memberAuth').createMemberAuth(db, process.env.PASSWORD_PEPPER);
-const auth = authGuard.createAuth(process.env.ADMIN_PASSWORD || '', {
-  ownerPassword: OWNER_PASSWORD, adminGroupId: db.DEFAULT_GROUP, members: mauth, legacyEnabled: () => !legacyDisabled(), noLegacy: !process.env.ADMIN_PASSWORD,
-});
-if (OWNER_PASSWORD && !auth.ownerEnabled) console.error('[Owner] OWNER_PASSWORD equals ADMIN_PASSWORD: the owner panel stays OFF (use a different password)');
-else if (!OWNER_PASSWORD) console.log('[Owner] OWNER_PASSWORD is not set: the owner panel (/owner, /api/owner/*) is off');
+const mauth = require('./services/memberAuth').createMemberAuth(db, process.env.PASSWORD_PEPPER, { groupKey: process.env.GROUP_PASSWORD_KEY });
+const auth = authGuard.createAuth({ ownerPassword: OWNER_PASSWORD, members: mauth });
+if (!OWNER_PASSWORD) console.log('[Owner] OWNER_PASSWORD is not set: the owner panel (/owner, /api/owner/*) is off');
 const adminAuth = auth.adminAuth;
-const loginLimiter = authGuard.createLoginLimiter({ max: 10, windowMs: 15 * 60 * 1000 });
-
-app.post('/api/admin/login', (req, res) => {
+// Task 18: ADMIN_PASSWORD no longer gives any rights. Its value becomes the password of group 1 (role "member": reads everything,
+// edits the members' catalog) ONCE, while that group has no password of its own; after that the variable may be deleted from .env.
+if (process.env.ADMIN_PASSWORD && !mauth.hasGroupPassword(db.DEFAULT_GROUP)) {
+  try { mauth.setGroupPassword(db.DEFAULT_GROUP, process.env.ADMIN_PASSWORD); console.log('[Auth] ADMIN_PASSWORD became the password of group 1 (role "member"); remove it from .env'); }
+  catch (e) { console.error('[Auth] could not turn ADMIN_PASSWORD into the group password:', e.message); }
+}
+const memberChanges = require('./services/memberChanges').createMemberChanges(db);
+// Who made a change (for the journal): an admin by id, a person with the group password by IP, the owner.
+const actorOf = req => {
+  const id = auth.identify(req) || {};
   const ip = authGuard.clientIp(req);
-  if (loginLimiter.isBlocked(ip)) {
-    res.set('Retry-After', String(loginLimiter.retryAfterSec(ip)));
-    return res.status(429).json({ error: 'Слишком много попыток входа. Попробуйте позже.' });
-  }
-  const { password } = req.body || {};
-  if (!auth.checkPassword(password)) {
-    loginLimiter.recordFailure(ip);
-    console.warn(`[Auth] failed admin login from ${ip}`);
-    return res.status(401).json({ error: 'Неверный пароль' });
-  }
-  res.json({ token: auth.token });
-});
+  if (id.role === 'admin') return { kind: 'admin', memberId: id.memberId, ip };
+  if (id.role === 'member') return { kind: 'group_password', ip };
+  return { kind: 'owner', ip };
+};
 
-// ─── Member login (task 18): a group + a personal password ────────────────────────────────────────────────
+// ─── Login (task 18): a group + a password (the password of the group, or the personal password of an admin) ────────────────────────────────────────────────
 // No account is named at login, so there is no per-account lockout. Instead: 10 failures / 15 min per IP (429), and when a
 // group collects more than 30 failures in 15 min every attempt on that group is delayed (5 s) and a warning is logged.
 // Failed attempts are logged with IP and group, never with the typed password.
+// A group without a password of its own (a group created before this feature, or ADMIN_PASSWORD missing) gets a generated one:
+// an admin sees it with "Show" and sends it to the members.
+for (const g of groups.listGroups()) if (!mauth.hasGroupPassword(g.id)) { try { mauth.setGroupPassword(g.id, mauth.generateGroup(g)); console.log(`[Auth] group ${g.id}: a group password was generated`); } catch (e) { console.error('[Auth]', e.message); } }
 const GROUP_DELAY_MS = Number(process.env.LOGIN_GROUP_DELAY_MS ?? 5000);
 const memberIpLimiter = authGuard.createLoginLimiter({ max: 10, windowMs: 15 * 60 * 1000 });
 const memberGroupLimiter = authGuard.createLoginLimiter({ max: 31, windowMs: 15 * 60 * 1000 });
@@ -204,13 +202,15 @@ app.post('/api/auth/login', async (req, res) => {
   }
   const gkey = String(group.id);
   if (memberGroupLimiter.isBlocked(gkey) && GROUP_DELAY_MS > 0) await sleepMs(GROUP_DELAY_MS);
-  const member = mauth.login(group.id, typed);
-  if (member) {
-    return res.json({ token: mauth.issueToken(member), role: mauth.roleOfMember(member), member: { id: member.id, name: member.name }, group: { id: group.id, name: group.name, default_language: group.default_language } });
+  const who = mauth.login(group.id, typed);
+  const gpub = { id: group.id, name: group.name, default_language: group.default_language };
+  if (who && who.kind === 'admin') {
+    console.log(`[Auth] login ok ip=${ip} group=${group.id} role=admin member=${who.member.id}`);
+    return res.json({ token: mauth.issueToken(who.member), role: 'admin', member: { id: who.member.id, name: who.member.name }, group: gpub });
   }
-  if (group.id === auth.adminGroupId && auth.checkPassword(typed)) {     // the old shared password (group 1), until it is switched off
-    console.warn(`[Auth] legacy ADMIN_PASSWORD login ip=${ip} group=${group.id}`);
-    return res.json({ token: auth.token, role: 'admin', legacy: true, member: null, group: { id: group.id, name: group.name, default_language: group.default_language } });
+  if (who && who.kind === 'group') {
+    console.log(`[Auth] login ok ip=${ip} group=${group.id} role=member (group password)`);
+    return res.json({ token: mauth.issueGroupToken(group.id), role: 'member', member: null, group: gpub });
   }
   memberIpLimiter.recordFailure(ip);
   const wasBlocked = memberGroupLimiter.isBlocked(gkey);
@@ -225,7 +225,7 @@ app.get('/api/auth/me', (req, res) => {
   const id = auth.identify(req);
   if (!id) return res.status(401).json({ error: 'Unauthorized' });
   const m = id.memberId ? mauth.getMember(id.memberId) : null;
-  res.json({ role: id.role, legacy: !!id.legacy, member_id: id.memberId || null, group_id: id.groupId || null, name: m ? m.name : null, legacy_admin_enabled: auth.legacyOn() });
+  res.json({ role: id.role, member_id: id.memberId || null, group_id: id.groupId || null, name: m ? m.name : null });
 });
 
 // "Forgot password?": the answer is always the same. Everything else (limits, WhatsApp state, who is a member) goes to the log.
@@ -335,12 +335,18 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-// A member (not an admin) SEES everything of his group but CHANGES only his own card: profile (profession, birthday),
-// socials and photo. Every other write is a 403. WhatsApp pairing (QR, code, restart) is closed to him; he sees only the status.
-const OWN_CARD = [
-  ['PATCH', /^\/api\/members\/(\d+)\/profile$/],
-  ['PUT',   /^\/api\/members\/(\d+)\/socials$/],
-  ['POST',  /^\/api\/members\/(\d+)\/photo$/],
+// A person who signed in with the GROUP password (role "member") SEES everything of his group but CHANGES only the members'
+// catalog: any card (create, edit, delete = deactivate, photo, socials, phone) and "send the group password to this member".
+// Every other write (guests, voting, settings, messages, schedule, mailings, positions, restoring a card) is a 403.
+// WhatsApp pairing (QR, code, restart) is closed to him too; he sees only the status. Every change goes to the journal.
+const MEMBER_WRITES = [
+  ['POST',   /^\/api\/members$/],
+  ['PUT',    /^\/api\/members\/\d+$/],
+  ['DELETE', /^\/api\/members\/\d+$/],
+  ['PATCH',  /^\/api\/members\/\d+\/profile$/],
+  ['PUT',    /^\/api\/members\/\d+\/socials$/],
+  ['POST',   /^\/api\/members\/\d+\/photo$/],
+  ['POST',   /^\/api\/members\/\d+\/group-password\/send$/],
 ];
 app.use('/api', (req, res, next) => {
   const id = auth.identify(req);
@@ -348,13 +354,8 @@ app.use('/api', (req, res, next) => {
   const p = authGuard.normalizePath('/api' + req.path);
   if (/^\/api\/waha(\/|$)/.test(p) && !(req.method === 'GET' && p === '/api/waha/status')) return res.status(403).json({ error: 'forbidden' });
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
-  const own = OWN_CARD.find(([m, re]) => m === req.method && re.test(p));
-  if (!own || Number(own[1].exec(p)[1]) !== id.memberId) return res.status(403).json({ error: 'forbidden: read-only access' });
-  if (req.method === 'PATCH') {                       // the phone and the activity are not his to change
-    const b = req.body || {};
-    const me = mauth.getMember(id.memberId);
-    if ('active' in b || ('phone' in b && db.normalizePhone(b.phone || '') !== me.phone)) return res.status(403).json({ error: 'forbidden: not editable by a member' });
-  }
+  if (!MEMBER_WRITES.some(([m, re]) => m === req.method && re.test(p))) return res.status(403).json({ error: 'forbidden: read-only access' });
+  if (req.body && typeof req.body === 'object') delete req.body.active;      // bringing a card back is the admin's
   next();
 });
 
@@ -747,7 +748,8 @@ app.get('/api/members', (req, res) => {
   const members = active === 'true'
     ? db.getActiveMembers(req.groupId)
     : db.getAllMembers(req.groupId);
-  res.json(auth.isAdminRequest(req) ? members : members.map(authGuard.publicMemberList));
+  const full = auth.roleOf(req) === 'member' ? members.map(({ password_sent_at, password_set_at, last_login_at, ...rest }) => rest) : members;   // who signed in is the admins' business
+  res.json(auth.isAdminRequest(req) ? full : members.map(authGuard.publicMemberList));
 });
 
 app.post('/api/members', (req, res) => {
@@ -756,6 +758,7 @@ app.post('/api/members', (req, res) => {
   if (!db.normalizePhone(phone || '')) return res.status(400).json({ error: 'Телефон участника обязателен' });
   try {
     const id = db.insertMember({ name, profession, name_he, phone, birthday, groupId: req.groupId });
+    memberChanges.record(req.groupId, id, null, memberChanges.snapshot(id), actorOf(req));
     res.json({ success: true, id });
   } catch (err) {
     if (err.message.includes('UNIQUE')) {
@@ -774,9 +777,10 @@ app.put('/api/members/reorder', adminAuth, (req, res) => {
 
 app.put('/api/members/:id', (req, res) => {
   let member;
-  try { member = db.updateMember(Number(req.params.id), req.body); }
+  try { member = memberChanges.track(req.groupId, Number(req.params.id), actorOf(req), () => db.updateMember(Number(req.params.id), req.body)); }
   catch (err) {
     if (/phone is required/.test(err.message)) return res.status(400).json({ error: 'Телефон участника обязателен' });
+    if (/UNIQUE/.test(err.message)) return res.status(409).json({ error: 'Участник с таким именем уже существует' });
     throw err;
   }
   if (!member) return res.status(404).json({ error: 'Участник не найден' });
@@ -786,7 +790,7 @@ app.put('/api/members/:id', (req, res) => {
 app.delete('/api/members/:id', (req, res) => {
   const member = db.getMemberById(Number(req.params.id));
   if (!member) return res.status(404).json({ error: 'Участник не найден' });
-  db.setMemberActive(member.id, 0);
+  memberChanges.track(req.groupId, member.id, actorOf(req), () => db.setMemberActive(member.id, 0));
   res.json({ success: true });
 });
 
@@ -811,17 +815,13 @@ app.post('/api/members/:id/photo', upload.single('photo'), (req, res) => {
   const member = db.getMemberById(Number(req.params.id));
   if (!member) return res.status(404).json({ error: 'Участник не найден' });
 
-  // Delete old photo file if filename changed
-  if (member.photo && member.photo !== req.file.filename) {
-    try { fs.unlinkSync(path.join(UPLOADS_DIR, member.photo)); } catch {}
-  }
-
-  db.updateMemberPhoto(member.id, req.file.filename);
+  // The old photo file stays on disk: an admin can revert the change (member_changes)
+  memberChanges.track(req.groupId, member.id, actorOf(req), () => db.updateMemberPhoto(member.id, req.file.filename));
   res.json({ success: true, url: `/uploads/${req.file.filename}` });
 });
 
 app.patch('/api/members/:id/profile', (req, res) => {
-  const member = db.updateMemberProfile(Number(req.params.id), req.body);
+  const member = memberChanges.track(req.groupId, Number(req.params.id), actorOf(req), () => db.updateMemberProfile(Number(req.params.id), req.body));
   if (!member) return res.status(404).json({ error: 'Участник не найден' });
   res.json({ success: true, member: auth.isAdminRequest(req) ? member : authGuard.publicMemberProfile(member) });
 });
@@ -829,7 +829,7 @@ app.patch('/api/members/:id/profile', (req, res) => {
 app.patch('/api/members/:id/activate', (req, res) => {
   const member = db.getMemberById(Number(req.params.id));
   if (!member) return res.status(404).json({ error: 'Участник не найден' });
-  db.setMemberActive(member.id, 1);
+  memberChanges.track(req.groupId, member.id, actorOf(req), () => db.setMemberActive(member.id, 1));
   res.json({ success: true });
 });
 
@@ -843,17 +843,43 @@ app.put('/api/members/:id/socials', (req, res) => {
   if (!member) return res.status(404).json({ error: 'Участник не найден' });
   const { socials } = req.body;
   if (!Array.isArray(socials)) return res.status(400).json({ error: 'socials должен быть массивом' });
-  db.setMemberSocials(member.id, socials.filter(s => s.platform && s.url));
+  memberChanges.track(req.groupId, member.id, actorOf(req), () => db.setMemberSocials(member.id, socials.filter(s => s.platform && s.url)));
   res.json({ success: true });
 });
 
-// ─── Member passwords (task 18): rollout and re-issue. Admin of the group (own group) or the owner (X-Group-Id) ───
+// ─── Passwords (task 18) ───
 const passwordReply = (res, out) => (out.error ? res.status(out.code || 400).json({ error: out.error, status: out.status }) : res.json(out));
-// The bulk rollout is the owner's: group admins cannot start it (the button lives in the owner panel only).
-const ownerOnly = (req, res, next) => { const id = auth.identify(req); return id && id.role === 'owner' ? next() : res.status(403).json({ error: 'forbidden: owner only' }); };
+const roleIs = (...roles) => (req, res, next) => { const id = auth.identify(req); return id && roles.includes(id.role) ? next() : res.status(403).json({ error: 'forbidden' }); };
+// The rollout of personal passwords to the admins is the owner's (the button lives in the owner panel only).
+const ownerOnly = roleIs('owner');
+// Everything about the group password is an admin's (of this group) or the owner's: the Show button, the broadcast, the change.
+const staffAdmin = roleIs('admin', 'owner');
 app.post('/api/passwords/send', ownerOnly, async (req, res) => passwordReply(res, await passwordMailer.start(req.groupId)));
-app.get('/api/passwords/status', ownerOnly, (req, res) => res.json(passwordMailer.status(req.groupId)));
+app.get('/api/passwords/status', staffAdmin, (req, res) => res.json(passwordMailer.status(req.groupId)));
 app.post('/api/members/:id/password/send', ownerOnly, async (req, res) => passwordReply(res, await passwordMailer.sendNew(req.groupId, Number(req.params.id))));
+
+// The group password: "Show" (decrypted, only for an admin), first password, send to all, change and send to all.
+app.get('/api/group-password', staffAdmin, (req, res) => {
+  const password = mauth.revealGroupPassword(req.groupId);
+  console.log(`[Auth] group password shown group=${req.groupId} by=${actorOf(req).kind}`);
+  res.set('Cache-Control', 'no-store').json({ set: !!password, password: password || null });
+});
+app.post('/api/group-password/init', staffAdmin, (req, res) => passwordReply(res, passwordMailer.initGroupPassword(req.groupId)));
+app.post('/api/group-password/send', staffAdmin, async (req, res) => passwordReply(res, await passwordMailer.startGroupBroadcast(req.groupId)));
+app.post('/api/group-password/change', staffAdmin, async (req, res) => passwordReply(res, await passwordMailer.changeGroupPassword(req.groupId)));
+// A new member: anybody of the group (also the group-password role) may send him the group password
+app.post('/api/members/:id/group-password/send', async (req, res) => passwordReply(res, await passwordMailer.sendGroupTo(req.groupId, Number(req.params.id))));
+
+// The history of a card and "revert" (an admin of the group / the owner)
+app.get('/api/members/:id/changes', staffAdmin, (req, res) => {
+  const m = db.getMemberById(Number(req.params.id));
+  if (!m || m.group_id !== req.groupId) return res.status(404).json({ error: 'Участник не найден' });
+  res.json(memberChanges.list(req.groupId, m.id));
+});
+app.post('/api/member-changes/:id/revert', staffAdmin, (req, res) => {
+  const out = memberChanges.revert(req.groupId, Number(req.params.id), actorOf(req));
+  passwordReply(res, out);
+});
 
 // ─── Messages (task 19): the templates of the group and the schedule of its automatic mailings ───
 // Admin of the group edits; a member only reads (the write gate above answers 403); the owner edits any group (X-Group-Id).

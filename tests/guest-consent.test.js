@@ -37,7 +37,8 @@ const toGuest = phone => received.filter(m => m.body.chatId === `${phone}@c.us`)
 
 let server, base;
 const j = async (p, opts = {}) => { const r = await fetch(base + p, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } }); return { status: r.status, body: await r.json().catch(() => null) }; };
-const adminH = () => ({ Authorization: 'Bearer ' + auth.makeStaticToken('consent-pw'), 'X-Group-Id': '1' });
+const { adminOf } = require('./helpers/admin');
+const adminH = () => ({ Authorization: 'Bearer ' + adminOf(dbm, 1).token, 'X-Group-Id': '1' });
 const post = (p, body, headers) => j(p, { method: 'POST', body: JSON.stringify(body), headers });
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -47,7 +48,7 @@ test('start: fake WAHA and the server', async () => {
   const port = 39200 + Math.floor(Math.random() * 600);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, ['server.js'], { cwd: ROOT, stdio: 'ignore',
-    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', ADMIN_PASSWORD: 'consent-pw', WAHA_URL: `http://127.0.0.1:${wahaPort}`, MAIL_INTAKE_SECRET: '' } });
+    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', GROUP_PASSWORD_KEY: 'test-group-key', ADMIN_PASSWORD: 'consent-pw', WAHA_URL: `http://127.0.0.1:${wahaPort}`, MAIL_INTAKE_SECRET: '' } });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/api/test')).ok) return; } catch {} await wait(250); }
   assert.fail('server did not start');
 });

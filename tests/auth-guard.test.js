@@ -6,8 +6,8 @@ const fs = require('fs');
 const path = require('path');
 const g = require('../services/authGuard');
 
-const auth = g.createAuth('test-password-123');
-const GOOD = { authorization: `Bearer ${auth.token}` };
+const auth = g.createAuth({ ownerPassword: 'test-password-123' });       // any valid staff token passes the guard; the owner's is the simplest to make
+const GOOD = { authorization: `Bearer ${auth.ownerToken}` };
 const BAD = { authorization: 'Bearer deadbeef' };
 
 // Runs the default-deny guard on a synthetic request; returns { status, passed }.
@@ -57,7 +57,7 @@ test('protected routes: 401 without token, 401 with a wrong token, pass with the
 });
 
 const PUBLIC = [
-  ['POST', '/api/admin/login'], ['GET', '/api/test'], ['POST', '/api/register'],
+  ['GET', '/api/test'], ['POST', '/api/register'],
   ['GET', '/api/guests/abc123/public'], ['POST', '/api/guests/abc123/confirm'],
   ['POST', '/api/voting'], ['GET', '/api/voting/status'], ['GET', '/api/catalog'],
   ['GET', '/api/members?active=true'], ['GET', '/api/members/7'], ['GET', '/api/members/7/photo'],
@@ -88,20 +88,23 @@ test('trailing slash and query string do not bypass the guard', () => {
   assert.equal(run('GET', '/api/test/').passed, true);
 });
 
-test('no password configured -> cannot build the auth (fail closed)', () => {
-  assert.throws(() => g.createAuth(''));
-  assert.throws(() => g.createAuth(undefined));
+test('no owner password and no members: nobody is staff (fail closed); there is no shared admin password any more', () => {
+  const none = g.createAuth({});
+  assert.equal(none.isAdminRequest({ headers: { authorization: 'Bearer anything' } }), false);
+  assert.equal(none.ownerEnabled, false);
+  assert.equal(typeof none.checkPassword, 'undefined');
+  assert.equal(typeof g.makeStaticToken, 'undefined');
 });
 
 test('password check and token are constant-time and exact', () => {
-  assert.equal(auth.checkPassword('test-password-123'), true);
-  assert.equal(auth.checkPassword('test-password-12'), false);
-  assert.equal(auth.checkPassword(''), false);
-  assert.equal(auth.checkPassword(undefined), false);
+  assert.equal(auth.checkOwnerPassword('test-password-123'), true);
+  assert.equal(auth.checkOwnerPassword('test-password-12'), false);
+  assert.equal(auth.checkOwnerPassword(''), false);
+  assert.equal(auth.checkOwnerPassword(undefined), false);
   assert.equal(auth.isAdminRequest({ headers: { authorization: 'Bearer ' } }), false);
-  assert.equal(auth.isAdminRequest({ headers: { authorization: auth.token } }), false); // no "Bearer "
+  assert.equal(auth.isAdminRequest({ headers: { authorization: auth.ownerToken } }), false); // no "Bearer "
   assert.equal(auth.isAdminRequest({ headers: GOOD }), true);
-  assert.notEqual(g.makeStaticToken('bni2024'), auth.token);
+  assert.notEqual(g.makeOwnerToken('bni2024'), auth.ownerToken);
 });
 
 test('/api/settings without a token has no notification, mail or phone keys', () => {
@@ -194,9 +197,9 @@ test('server.js: no fallback password, guard registered before other /api routes
   assert.equal(serverSrc.includes('bni2024'), false);
   const guardAt = serverSrc.indexOf("app.use('/api', auth.guard)");
   assert.ok(guardAt > 0);
-  const firstRoute = serverSrc.search(/app\.(get|post|put|patch|delete)\(\s*'\/api\/(?!admin\/login|owner\/login|auth\/)/);
+  const firstRoute = serverSrc.search(/app\.(get|post|put|patch|delete)\(\s*'\/api\/(?!owner\/login|auth\/)/);
   assert.ok(guardAt < firstRoute, 'guard must come before the first /api route');
-  // fail closed: no ADMIN_PASSWORD (unless the legacy login was switched off in the DB) and no PASSWORD_PEPPER = no start
-  assert.match(serverSrc, /if \(!process\.env\.ADMIN_PASSWORD && !legacyDisabled\(\)\) \{[\s\S]*process\.exit\(1\)/);
+  // fail closed: no GROUP_PASSWORD_KEY and no PASSWORD_PEPPER = no start; ADMIN_PASSWORD gives no rights and is not needed
+  assert.match(serverSrc, /if \(!process\.env\.GROUP_PASSWORD_KEY\) \{[\s\S]*process\.exit\(1\)/);
   assert.match(serverSrc, /if \(!process\.env\.PASSWORD_PEPPER\) \{[\s\S]*process\.exit\(1\)/);
 });

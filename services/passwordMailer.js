@@ -1,12 +1,15 @@
 'use strict';
 
-// Issuing member passwords over WhatsApp (task 18; the texts are the templates password_new / password_forgot of the group, task 19): the bulk rollout of a group, "send a new password" for one member
-// and "Forgot password?". The password is generated here, goes into the message and is stored only as a hash; it is
-// never logged and never returned by an API.
+// Sending passwords over WhatsApp (task 18; the texts are the templates of the group, task 19):
+//  - personal passwords of ADMINS: the owner's rollout, "send a new personal password" for one admin;
+//  - the PASSWORD OF THE GROUP: to all members, to one member, and "change the group password and send it to everybody";
+//  - "Forgot password?": the group password to a member (and a new personal password too, when he is an admin).
+// A plain password exists only while it is generated and in the WhatsApp message that carries it (the group password is
+// kept AES-encrypted, because it must be sent again); it is never logged and never returned by an API except the admin's "Show".
 //
 // Ban protection of the number: batches of 10 messages, a random pause of 10-50 s between messages and 5-10 min between
-// batches. Messages go through the group's own WAHA session whatever the group status is (the rollout may happen while the
-// group is still in setup), but only while that session is WORKING.
+// batches. Messages go through the group's own WAHA session whatever the group status is (a rollout may happen while the
+// group is still in setup), but only while that session is WORKING. Test mode: the message goes to the test phone.
 
 const defaults = require('./messageDefaults');
 
@@ -27,7 +30,9 @@ function createPasswordMailer(deps) {
     log = console,
     pauses = { message: [10_000, 50_000], batch: [300_000, 600_000] },
     forgotLimits = { phoneGapMs: 15 * 60_000, phoneDay: 3, ipHour: 5 },
+    singleGapMs = 15 * 60_000,   // "send the group password to this member": the same member at most once per 15 min
   } = deps;
+  const db = dbm.db;
 
   const jobs = new Map();          // groupId -> job (the last one)
   const warnings = [];             // problems that an admin should see ("Forgot password?" while WhatsApp is down)
@@ -35,46 +40,75 @@ function createPasswordMailer(deps) {
 
   const waStatus = async gid => { try { return (await wa(gid).getSessionStatus()) || 'UNAVAILABLE'; } catch { return 'UNAVAILABLE'; } };
   const statusName = s => (s && typeof s === 'object' ? s.status : s);
+  const memberLabel = (group, member) => member.name;
 
-  // Generates a password, sends it, and only after a successful send stores it (mode 'set': replaces the old one,
-  // 'next': waits next to the old one until the first login). Test mode: the message goes to the test phone.
-  async function sendOne(group, member, mode = 'set') {
-    const password = mauth.generate(member);
+  // Delivers one text to the member (test mode: to the test phone, with a service line). Throws when it did not go out.
+  async function deliver(group, member, text, what) {
     let to = member.phone;
-    let text = messages.password(group.id, mode === 'next' ? 'password_forgot' : 'password_new', member, password);
-    if (!text) throw new Error('the password message is switched off');   // cannot happen: these two cannot be switched off
     if (group.test_mode) {
       to = testPhone();
       if (!to) throw new Error('test mode is on but MAIL_INTAKE_TEST_PHONE is not set');
-      text = `${defaults.systemFor(group.default_language).testFor(member.name)}\n\n${text}`;
+      text = `${defaults.systemFor(group.default_language).testFor(memberLabel(group, member))}\n\n${text}`;
     }
     const out = await wa(group.id).sendMessage(to, text);
     if (out && out.skipped) throw new Error(`not sent: ${out.skipped}`);
-    if (mode === 'next') mauth.setNextPassword(member.id, password);
-    else mauth.setPassword(member.id, password, { sent: true });
-    log.log(`[Passwords] group ${group.id} member ${member.id}: ${mode === 'next' ? 'forgot' : 'new'} password sent to ${maskPhone(to)}${group.test_mode ? ' (test phone)' : ''}`);
+    log.log(`[Passwords] group ${group.id} member ${member.id}: ${what} sent to ${maskPhone(to)}${group.test_mode ? ' (test phone)' : ''}`);
   }
 
+  // ─── Personal password of an admin ──────────────────────────────────────────────────────────────────
+  // Generates a password, sends it, and only after a successful send stores it (mode 'set': replaces the old one,
+  // 'next': waits next to the old one until the first login).
+  async function sendPersonal(group, member, mode = 'set') {
+    if (!mauth.isAdminMember(member)) throw new Error('only admins have a personal password');
+    const password = mauth.generate(member);
+    const text = messages.password(group.id, mode === 'next' ? 'password_forgot' : 'password_new', member, password);
+    if (!text) throw new Error('the password message is switched off');   // cannot happen: these messages cannot be switched off
+    await deliver(group, member, text, mode === 'next' ? 'new personal password (forgot)' : 'personal password');
+    if (mode === 'next') mauth.setNextPassword(member.id, password);
+    else mauth.setPassword(member.id, password, { sent: true });
+  }
+
+  // ─── Password of the group ──────────────────────────────────────────────────────────────────────────
+  const sentFor = (gid, memberId, version) => !!db.prepare('SELECT 1 FROM group_password_sends WHERE group_id = ? AND member_id = ? AND version = ?').get(gid, memberId, version);
+  const markSentGroup = (gid, memberId, version) => db.prepare('INSERT OR REPLACE INTO group_password_sends (group_id, member_id, version, sent_at) VALUES (?, ?, ?, ?)')
+    .run(gid, memberId, version, new Date(now()).toISOString());
+
+  // key: password_group (a member) | password_group_admin (an admin: the text says that his rights need the personal password) | password_group_changed
+  async function sendGroup(group, member, { changed = false } = {}) {
+    const password = mauth.revealGroupPassword(group.id);
+    if (!password) throw new Error('the group has no password yet');
+    const key = changed ? 'password_group_changed' : (mauth.isAdminMember(member) ? 'password_group_admin' : 'password_group');
+    const text = messages.password(group.id, key, member, password);
+    if (!text) throw new Error('the password message is switched off');
+    const version = mauth.groupVersion(group.id);
+    await deliver(group, member, text, changed ? 'new group password' : 'group password');
+    markSentGroup(group.id, member.id, version);
+  }
+
+  const activeMembers = gid => db.prepare('SELECT * FROM members WHERE group_id = ? AND active = 1 ORDER BY sort_order ASC, id ASC').all(gid);
+
   const counts = gid => {
-    const r = dbm.db.prepare(`SELECT COUNT(*) total, SUM(password_hash IS NOT NULL AND password_sent_at IS NOT NULL) sent,
-      SUM(last_login_at IS NOT NULL) logged FROM members WHERE group_id = ? AND active = 1`).get(gid);
-    return { members: r.total, with_password: r.sent || 0, logged_in: r.logged || 0, pending: r.total - (r.sent || 0) };
+    const admins = mauth.admins(gid);
+    const g = groups.getGroup(gid) || {};
+    const all = activeMembers(gid);
+    const version = mauth.groupVersion(gid);
+    const sentGroup = all.filter(m => sentFor(gid, m.id, version)).length;
+    return {
+      members: all.length, admins: admins.length,
+      with_password: admins.filter(m => m.password_hash && m.password_sent_at).length,       // admins with a working personal password
+      logged_in: admins.filter(m => m.last_login_at).length,                                  // admins who have signed in
+      pending: admins.filter(m => !(m.password_hash && m.password_sent_at)).length,
+      group_password: { set: !!g.group_password_lookup, set_at: g.group_password_set_at || null, version, sent: sentGroup, pending: all.length - sentGroup, logins: mauth.groupLoginCounts(gid) },
+    };
   };
-  const snapshot = job => job && { state: job.state, total: job.total, sent: job.sent, failed: job.failed, done: job.sent + job.failed + job.skipped,
+  const snapshot = job => job && { kind: job.kind, state: job.state, total: job.total, sent: job.sent, failed: job.failed, done: job.sent + job.failed + job.skipped,
     batch: job.batch, batches: job.batches, waiting: job.waiting, next_at: job.nextAt ? new Date(job.nextAt).toISOString() : null, errors: job.errors.slice(-10), reason: job.reason || null };
   const status = gid => ({ ...counts(gid), job: snapshot(jobs.get(gid)) || null, warnings: warnings.filter(w => w.group_id === gid).slice(0, 5) });
 
-  // Starts the rollout for every active member without a password. Returns at once; the job runs in the background.
-  async function start(gid) {
-    const group = groups.getGroup(gid);
-    if (!group) return { error: 'group not found', code: 404 };
-    const cur = jobs.get(gid);
-    if (cur && cur.state === 'running') return { already: true, job: snapshot(cur) };
-    const st = statusName(await waStatus(gid));
-    if (st !== 'WORKING') return { error: 'whatsapp_not_working', status: st, code: 409 };
-    const queue = mauth.withoutPassword(gid).map(m => m.id);
-    if (!queue.length) return { nothing: true, job: snapshot(cur) || null };
-    const job = { state: 'running', total: queue.length, sent: 0, failed: 0, skipped: 0, batch: 1, batches: Math.ceil(queue.length / BATCH), waiting: null, nextAt: 0, errors: [] };
+  // Runs `handle(member)` for every id of the queue in batches. Returns at once; the job runs in the background.
+  // handle returns 'skip' when the member was handled meanwhile.
+  function runJob(gid, kind, queue, handle) {
+    const job = { kind, state: 'running', total: queue.length, sent: 0, failed: 0, skipped: 0, batch: 1, batches: Math.ceil(queue.length / BATCH), waiting: null, nextAt: 0, errors: [] };
     jobs.set(gid, job);
     job.promise = (async () => {
       let streak = 0;
@@ -90,9 +124,9 @@ function createPasswordMailer(deps) {
           job.waiting = null; job.nextAt = 0;
         }
         const m = mauth.getMember(queue[i]);
-        if (!m || !m.active || (m.password_hash && m.password_sent_at)) { job.skipped++; continue; }   // handled meanwhile
+        if (!m || !m.active) { job.skipped++; continue; }
         try {
-          await sendOne(groups.getGroup(gid) || group, m, 'set');
+          if ((await handle(m)) === 'skip') { job.skipped++; continue; }
           job.sent++; streak = 0;
         } catch (err) {
           job.failed++; streak++;
@@ -103,18 +137,95 @@ function createPasswordMailer(deps) {
       }
       job.state = 'done';
     })().catch(err => { job.state = 'aborted'; job.reason = String(err && err.message || err).slice(0, 160); });
-    return { started: true, job: snapshot(job) };
+    return snapshot(job);
   }
 
-  // One member, now: the old password stops working as soon as the message has gone out.
+  // Common checks before something is sent: the group exists, no other job runs, WhatsApp of the group is WORKING.
+  async function precheck(gid) {
+    const group = groups.getGroup(gid);
+    if (!group) return { error: 'group not found', code: 404 };
+    const cur = jobs.get(gid);
+    if (cur && cur.state === 'running') return { already: true, job: snapshot(cur) };
+    const st = statusName(await waStatus(gid));
+    if (st !== 'WORKING') return { error: 'whatsapp_not_working', status: st, code: 409 };
+    return { group };
+  }
+
+  // The owner's rollout: personal passwords to every admin who has none yet.
+  async function start(gid) {
+    const p = await precheck(gid);
+    if (!p.group) return p;
+    const queue = mauth.withoutPassword(gid).map(m => m.id);
+    if (!queue.length) return { nothing: true, job: snapshot(jobs.get(gid)) || null };
+    const job = runJob(gid, 'admins', queue, async m => {
+      if (m.password_hash && m.password_sent_at) return 'skip';              // handled meanwhile
+      await sendPersonal(groups.getGroup(gid) || p.group, m, 'set');
+    });
+    return { started: true, job };
+  }
+
+  // "Send the group password to everybody": those who have not received the CURRENT password yet (a rerun does not repeat).
+  async function startGroupBroadcast(gid, { changed = false } = {}) {
+    const p = await precheck(gid);
+    if (!p.group) return p;
+    if (!mauth.hasGroupPassword(gid)) return { error: 'the group has no password yet', code: 409 };
+    const version = mauth.groupVersion(gid);
+    const queue = activeMembers(gid).filter(m => !sentFor(gid, m.id, version)).map(m => m.id);
+    if (!queue.length) return { nothing: true, job: snapshot(jobs.get(gid)) || null };
+    const job = runJob(gid, 'group', queue, async m => {
+      if (sentFor(gid, m.id, mauth.groupVersion(gid))) return 'skip';
+      await sendGroup(groups.getGroup(gid) || p.group, m, { changed });
+    });
+    return { started: true, job };
+  }
+
+  // "Change the group password and send it to everybody": the new password works at once, the old one and all its sessions end.
+  // Nothing is changed unless WhatsApp works (an admin must be able to tell the members).
+  async function changeGroupPassword(gid) {
+    const p = await precheck(gid);
+    if (!p.group) return p;
+    const password = mauth.generateGroup(p.group);
+    mauth.setGroupPassword(gid, password);
+    log.log(`[Passwords] group ${gid}: the group password was changed`);
+    return startGroupBroadcast(gid, { changed: true });
+  }
+
+  // First password of a group that has none (the owner or an admin presses the button): generated and shown/sent afterwards.
+  function initGroupPassword(gid) {
+    const group = groups.getGroup(gid);
+    if (!group) return { error: 'group not found', code: 404 };
+    if (mauth.hasGroupPassword(gid)) return { error: 'the group already has a password', code: 409 };
+    mauth.setGroupPassword(gid, mauth.generateGroup(group));
+    return { success: true };
+  }
+
+  // One admin, now: the old personal password stops working as soon as the message has gone out.
   async function sendNew(gid, memberId) {
     const group = groups.getGroup(gid);
     const m = mauth.getMember(memberId);
     if (!group || !m || m.group_id !== gid) return { error: 'member not found', code: 404 };
     if (!m.active) return { error: 'member is not active', code: 400 };
+    if (!mauth.isAdminMember(m)) return { error: 'only admins have a personal password', code: 400 };
     const st = statusName(await waStatus(gid));
     if (st !== 'WORKING') return { error: 'whatsapp_not_working', status: st, code: 409 };
-    try { await sendOne(group, m, 'set'); } catch (err) { return { error: `send failed: ${String(err.message).slice(0, 120)}`, code: 502 }; }
+    try { await sendPersonal(group, m, 'set'); } catch (err) { return { error: `send failed: ${String(err.message).slice(0, 120)}`, code: 502 }; }
+    return { success: true };
+  }
+
+  // One member, now: "Send the group password to this member" (a new member). The same member at most once per 15 minutes.
+  const lastSingle = new Map();
+  async function sendGroupTo(gid, memberId) {
+    const group = groups.getGroup(gid);
+    const m = mauth.getMember(memberId);
+    if (!group || !m || m.group_id !== gid) return { error: 'member not found', code: 404 };
+    if (!m.active) return { error: 'member is not active', code: 400 };
+    if (!mauth.hasGroupPassword(gid)) return { error: 'the group has no password yet', code: 409 };
+    const last = lastSingle.get(m.id);
+    if (last && now() - last < singleGapMs) return { error: 'too_soon', code: 429 };
+    const st = statusName(await waStatus(gid));
+    if (st !== 'WORKING') return { error: 'whatsapp_not_working', status: st, code: 409 };
+    try { await sendGroup(group, m); } catch (err) { return { error: `send failed: ${String(err.message).slice(0, 120)}`, code: 502 }; }
+    lastSingle.set(m.id, now());
     return { success: true };
   }
 
@@ -130,6 +241,8 @@ function createPasswordMailer(deps) {
 
   // The caller answers the same text whatever happens here, so everything is decided and logged in this function,
   // and the (slow) WhatsApp call runs after the answer. Resolves when it is all over (tests await it).
+  // A member gets the group password; an admin gets it too and, in addition, a NEW personal password (the old one keeps working
+  // until he signs in with the new one). The message goes only to the phone on the card.
   function forgot(gid, phone, ip) {
     const group = groups.getGroup(gid);
     const norm = dbm.normalizePhone(phone || '');
@@ -154,12 +267,16 @@ function createPasswordMailer(deps) {
         warn(gid, `forgot-password request not served: WhatsApp is ${st}`);
         return { sent: false, why: 'whatsapp' };
       }
-      try { await sendOne(group, m, 'next'); return { sent: true }; }
-      catch (err) { log.warn(`[Passwords] forgot: send failed for member ${m.id}: ${String(err.message).slice(0, 120)}`); return { sent: false, why: 'send_failed' }; }
+      if (!mauth.hasGroupPassword(gid)) { log.warn(`[Passwords] forgot: group ${gid} has no group password`); return { sent: false, why: 'no_group_password' }; }
+      try {
+        await sendGroup(group, m);
+        if (mauth.isAdminMember(m)) await sendPersonal(group, m, 'next');
+        return { sent: true };
+      } catch (err) { log.warn(`[Passwords] forgot: send failed for member ${m.id}: ${String(err.message).slice(0, 120)}`); return { sent: false, why: 'send_failed' }; }
     })();
   }
 
-  return { start, sendNew, status, forgot, jobs, warnings };
+  return { start, sendNew, startGroupBroadcast, changeGroupPassword, initGroupPassword, sendGroupTo, status, forgot, jobs, warnings };
 }
 
 module.exports = { createPasswordMailer, BATCH };

@@ -3,7 +3,7 @@
 Everything below is shown to Hebrew-speaking groups. Please check wording, gender forms and tone; send corrections back
 and they go into the message templates (`services/messageDefaults.js`, `TEMPLATES.he`) and `public/login.html` (login pages).
 
-## WhatsApp message with the password (since task 19 it is the template `password_new` / `password_forgot`, see below)
+## WhatsApp messages with passwords (templates `password_new`, `password_forgot`, `password_group`, `password_group_admin`, `password_group_changed`, see below)
 
 ```
 שלום {שם},
@@ -269,32 +269,75 @@ The Russian texts of group 1 are the old texts of the code, unchanged.
 מאחלים הצלחה בעסקים ובריאות! 🥂
 ```
 
-## `password_new` — Password of a member
+## `password_new` — Personal password of an admin
 
 ```
 שלום {member_name},
 
-זו מערכת הקבוצה שלך {group_name} (BNI). מעכשיו הכניסה למערכת היא באמצעות סיסמה אישית.
+זו מערכת הקבוצה שלך {group_name} (BNI). אתה מנהל הקבוצה, ולכן יש לך סיסמה אישית עם הרשאות מלאות.
 
-הסיסמה שלך: {password}
+הסיסמה האישית שלך: {password}
 קבוצה בכניסה: {group_name}
 כניסה: {login_link}
 
 אל תעביר את הסיסמה הזו לאף אחד.
 ```
 
-## `password_forgot` — Password: "forgot password"
+## `password_forgot` — New personal password of an admin (forgot password)
 
 ```
 שלום {member_name},
 
-זו מערכת הקבוצה שלך {group_name} (BNI). מעכשיו הכניסה למערכת היא באמצעות סיסמה אישית.
+זו מערכת הקבוצה שלך {group_name} (BNI). ביקשת לשחזר סיסמה.
 
-הסיסמה שלך: {password}
+הסיסמה האישית החדשה שלך: {password}
 קבוצה בכניסה: {group_name}
 כניסה: {login_link}
 
-אל תעביר את הסיסמה הזו לאף אחד.
+הסיסמה האישית הקודמת תעבוד עד שתיכנס עם החדשה. אל תעביר את הסיסמה הזו לאף אחד.
+```
+
+## `password_group` — Group password (to a member)
+
+```
+שלום {member_name},
+
+זו מערכת הקבוצה שלך {group_name} (BNI). סיסמת הקבוצה אחת לכל החברים: איתה אפשר לראות את כל החלקים ולערוך את מדריך החברים.
+
+סיסמת הקבוצה: {password}
+קבוצה בכניסה: {group_name}
+כניסה: {login_link}
+
+אל תעביר את הסיסמה מחוץ לקבוצה.
+```
+
+## `password_group_admin` — Group password (to an admin)
+
+```
+שלום {member_name},
+
+זו מערכת הקבוצה שלך {group_name} (BNI). סיסמת הקבוצה אחת לכל החברים: איתה אפשר לראות את כל החלקים ולערוך את מדריך החברים.
+
+סיסמת הקבוצה: {password}
+קבוצה בכניסה: {group_name}
+כניסה: {login_link}
+
+חשוב: סיסמת הקבוצה נותנת הרשאות של חבר בלבד. להרשאות מנהל היכנס עם הסיסמה האישית שלך.
+
+אל תעביר את הסיסמה מחוץ לקבוצה.
+```
+
+## `password_group_changed` — Group password changed
+
+```
+שלום {member_name},
+
+סיסמת הקבוצה {group_name} (BNI) שונתה. הסיסמה הישנה כבר לא עובדת.
+
+סיסמת הקבוצה החדשה: {password}
+כניסה: {login_link}
+
+אל תעביר את הסיסמה מחוץ לקבוצה.
 ```
 
 ## `voting_v1` — Voting mailing, variant 1 (a random enabled variant is sent)
@@ -391,3 +434,9 @@ The Russian texts of group 1 are the old texts of the code, unchanged.
 {contacts}
 ```
 
+## Task 18 screens (login by the group password, group password panel, history of a card)
+
+Hebrew strings added in `src/i18n.ts` under `members.*` (all need the owner's review): `pwAdminsSummary`, `pwNoAdminSignedIn`, `gpTitle`, `gpHint`, `gpShow`,
+`gpHide`, `gpNone`, `gpInit`, `gpSendAll`, `gpChange`, `gpChangeConfirm`, `gpSendAllConfirm`, `gpSummary`, `gpLogins`, `gpSendOne`, `gpSentTo`, `gpTooSoon`,
+`gpAdded`, `historyTitle`, `historyEmpty`, `revert`, `reverted`, `revertDone`, `byGroupPassword`, `byOwner`, `created`, `fieldNames.*`, and the titles of the
+three new messages in `msg.title.*` / `msg.when.*`. The banner `ui.legacyAdminBanner` was removed.

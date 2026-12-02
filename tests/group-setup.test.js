@@ -26,7 +26,8 @@ const groups = createGroups(dbm, { log: () => {} });
 
 const A = 1;
 const B = groups.createGroup({ name: 'Hebrew Group', slug: 'hebrew' }).group.id;
-const adminH = (extra = {}) => ({ Authorization: 'Bearer ' + auth.makeStaticToken('setup-pw'), ...extra });       // a group admin (bound to group 1)
+const { adminOf } = require('./helpers/admin');
+const adminH = (extra = {}) => ({ Authorization: 'Bearer ' + adminOf(dbm, 1).token, ...extra });       // a group admin (bound to group 1)
 const ownerH = (extra = {}) => ({ Authorization: 'Bearer ' + auth.makeOwnerToken('owner-pw'), ...extra });       // the platform owner
 
 // ─── fake WAHA: sessions with a status, create (can fail), records every send ─────────────────────────────
@@ -69,7 +70,7 @@ test('start: fake WAHA and the server', async () => {
   const port = 39800 + Math.floor(Math.random() * 600);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, ['server.js'], { cwd: ROOT, stdio: 'ignore',
-    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', ADMIN_PASSWORD: 'setup-pw', OWNER_PASSWORD: 'owner-pw', WAHA_URL: `http://127.0.0.1:${wahaPort}`, MAIL_INTAKE_SECRET: '' } });
+    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', GROUP_PASSWORD_KEY: 'test-group-key', ADMIN_PASSWORD: 'setup-pw', OWNER_PASSWORD: 'owner-pw', WAHA_URL: `http://127.0.0.1:${wahaPort}`, MAIL_INTAKE_SECRET: '' } });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/api/test')).ok) return; } catch {} await wait(250); }
   assert.fail('server did not start');
 });

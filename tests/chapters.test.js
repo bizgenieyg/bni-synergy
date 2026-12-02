@@ -193,20 +193,20 @@ const OWNER = { Authorization: 'Bearer ' + require('../services/authGuard').make
 let tokAdmin, tokMember;
 
 test('server: start; a group admin and a member have personal sessions', async () => {
-  const mauth = createMemberAuth(dbm, 'test-pepper');
+  const mauth = createMemberAuth(dbm, 'test-pepper', { groupKey: 'test-group-key' });
   const g1 = dbm.DEFAULT_GROUP; dbm.db.prepare("UPDATE groups SET status = 'active' WHERE id = ?").run(g1);
   const a = dbm.insertMember({ name: 'Admin Synthetic', phone: '0500009001', groupId: g1 });
   const m = dbm.insertMember({ name: 'Member Synthetic', phone: '0500009002', groupId: g1 });
   const pos = groups.listPositions(g1).find(p => p.grants_admin);
   dbm.db.prepare('INSERT INTO member_positions (member_id, position_id) VALUES (?, ?)').run(a, pos.id);
-  mauth.setPassword(a, 'AS100001', { sent: true }); mauth.setPassword(m, 'MS100002', { sent: true });
+  mauth.setPassword(a, 'AS100001', { sent: true });
   await new Promise(r => waha.listen(0, '127.0.0.1', r));
   const port = 41200 + Math.floor(Math.random() * 400); base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, ['server.js'], { cwd: ROOT, stdio: 'ignore',
-    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', ADMIN_PASSWORD: 'legacy-pw', OWNER_PASSWORD: 'owner-pw', WAHA_URL: `http://127.0.0.1:${waha.address().port}`, MAIL_INTAKE_SECRET: '' } });
+    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', GROUP_PASSWORD_KEY: 'test-group-key', ADMIN_PASSWORD: 'legacy-pw', OWNER_PASSWORD: 'owner-pw', WAHA_URL: `http://127.0.0.1:${waha.address().port}`, MAIL_INTAKE_SECRET: '' } });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/api/test')).ok) break; } catch {} await wait(250); }
   const login = pw => j('/api/auth/login', { body: { group_id: g1, password: pw }, headers: { 'X-Real-IP': `7.7.7.${Math.floor(Math.random() * 250)}` } });
-  tokAdmin = (await login('AS100001')).body.token; tokMember = (await login('MS100002')).body.token;
+  tokAdmin = (await login('AS100001')).body.token; tokMember = (await login('legacy-pw')).body.token;
   assert.ok(tokAdmin && tokMember);
 });
 

@@ -102,7 +102,56 @@ function verifySession(pepper, token, { now = Date.now } = {}) {
   return { memberId: p.m, groupId: p.g };
 }
 
+// ─── Password of the whole group (task 18): "<Name><4 digits>", e.g. Agamim4821 ──────────────────────────────────────
+// The name is the group's slug (Latin by construction): letters and digits only, first letter capital.
+function groupNameOf(slug) {
+  const s = String(slug || '').replace(/[^A-Za-z0-9]/g, '');
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : 'Group';
+}
+const randomGroupPassword = slug => groupNameOf(slug) + String(crypto.randomInt(0, 10000)).padStart(4, '0');
+function generateGroupPassword(slug, exists, { random = randomGroupPassword, maxTries = 200 } = {}) {
+  for (let i = 0; i < maxTries; i++) { const p = random(slug); if (!exists(p)) return p; }
+  throw new Error('could not generate a unique group password');
+}
+
+// Session of a person who signed in with the group password: no member, role 'member'. `v` is the version of the group
+// password: changing the password bumps it, and every session issued before stops working.
+const groupSessionKey = pepper => crypto.createHmac('sha256', pepper).update('bni-group-session-v1').digest();
+function signGroupSession(pepper, { groupId, version }, { now = Date.now, days = SESSION_DAYS } = {}) {
+  const body = b64({ g: groupId, v: version, exp: now() + days * 86400 * 1000 });
+  return `g1.${body}.${crypto.createHmac('sha256', groupSessionKey(pepper)).update(body).digest('base64url')}`;
+}
+function verifyGroupSession(pepper, token, { now = Date.now } = {}) {
+  const m = /^g1\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(String(token || ''));
+  if (!m) return null;
+  const want = crypto.createHmac('sha256', groupSessionKey(pepper)).update(m[1]).digest();
+  let got; try { got = Buffer.from(m[2], 'base64url'); } catch { return null; }
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
+  let p; try { p = JSON.parse(Buffer.from(m[1], 'base64url').toString()); } catch { return null; }
+  if (!p || !Number.isInteger(p.g) || !Number.isInteger(p.v) || !(p.exp > now())) return null;
+  return { groupId: p.g, version: p.v };
+}
+
+// AES-256-GCM for the group password (it must be readable again: it is sent to members). Key: GROUP_PASSWORD_KEY.
+const aesKey = secret => crypto.createHash('sha256').update('bni-group-password-v1:' + secret).digest();
+function encryptSecret(secret, plain) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', aesKey(secret), iv);
+  const ct = Buffer.concat([c.update(String(plain), 'utf8'), c.final()]);
+  return `gcm1$${iv.toString('hex')}$${c.getAuthTag().toString('hex')}$${ct.toString('hex')}`;
+}
+function decryptSecret(secret, stored) {
+  const m = /^gcm1\$([0-9a-f]{24})\$([0-9a-f]{32})\$([0-9a-f]*)$/.exec(String(stored || ''));
+  if (!m) return null;
+  try {
+    const d = crypto.createDecipheriv('aes-256-gcm', aesKey(secret), Buffer.from(m[1], 'hex'));
+    d.setAuthTag(Buffer.from(m[2], 'hex'));
+    return Buffer.concat([d.update(Buffer.from(m[3], 'hex')), d.final()]).toString('utf8');
+  } catch { return null; }
+}
+
 module.exports = {
+  groupNameOf, randomGroupPassword, generateGroupPassword, signGroupSession, verifyGroupSession, encryptSecret, decryptSecret,
   initialsOf, FORMAT, normalize, randomPassword, generateUnique, lookupOf, hashPassword, verifyPassword,
   signSession, verifySession, SESSION_DAYS,
 };

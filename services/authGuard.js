@@ -9,7 +9,6 @@ const crypto = require('crypto');
 
 // ':num' = digits only, any other ':name' = one path segment.
 const PUBLIC_ROUTES = [
-  ['POST', '/api/admin/login'],
   // member login (task 18): group list for the login page, login, "forgot password"
   ['GET',  '/api/auth/groups'],
   ['POST', '/api/auth/login'],
@@ -63,42 +62,32 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(ha, hb);
 }
 
-// Same derivation as before, so already issued tokens stay valid.
-function makeStaticToken(password) {
-  return crypto.createHmac('sha256', password + 'bni-synergy-salt').digest('hex');
-}
-
 function bearer(req) {
   const auth = (req.headers && req.headers.authorization) || '';
   return auth.startsWith('Bearer ') ? auth.slice(7) : '';
 }
 
 // Staff tokens (task 18):
-//  - owner token (OWNER_PASSWORD): the owner of the platform; separate secret and derivation. It works on /api/owner/*
-//    and on the group routes of ANY group, but only with an explicit group (X-Group-Id).
-//  - member session token ("m1.<payload>.<sig>", services/passwords.js): a member of ONE group. The group and the role come
-//    from the server (members.resolveToken): role 'admin' when a position of the member has grants_admin, else 'member'.
-//  - legacy admin token (ADMIN_PASSWORD): the old shared password, bound to ONE group (adminGroupId). Works until
-//    scripts/disable-legacy-admin.js switches it off (legacyEnabled() false).
-// The owner panel is off (every /api/owner/* and /owner is a 404) while OWNER_PASSWORD is empty or equals ADMIN_PASSWORD.
+//  - owner token (OWNER_PASSWORD): the owner of the platform; it works on /api/owner/* and on the group routes of ANY group,
+//    but only with an explicit group (X-Group-Id).
+//  - admin session ("m1.<payload>.<sig>", services/passwords.js): an admin of ONE group, signed in with a personal password.
+//    The group and the role come from the server (members.resolveToken): the member must still hold a position with grants_admin.
+//  - group session ("g1.<payload>.<sig>"): a person who signed in with the password of the group: role 'member', no member id.
+//    It is valid only while the group password has the version it was issued for.
 const OWNER_PREFIX = '/api/owner';
 const makeOwnerToken = password => crypto.createHmac('sha256', password + 'bni-synergy-owner-salt').digest('hex');
 
-function createAuth(password, { ownerPassword = '', adminGroupId = 1, members = null, legacyEnabled = () => true, noLegacy = false } = {}) {
-  if (!password && !noLegacy) throw new Error('ADMIN_PASSWORD is required');
-  const expected = password ? makeStaticToken(password) : '';
-  const ownerEnabled = !!ownerPassword && ownerPassword !== password;
+function createAuth({ ownerPassword = '', members = null } = {}) {
+  const ownerEnabled = !!ownerPassword;
   const ownerExpected = ownerEnabled ? makeOwnerToken(ownerPassword) : '';
-  const legacyOn = () => !!password && legacyEnabled();
-  // { role: 'owner' | 'admin' | 'member', groupId?, memberId?, legacy? } | null, cached on the request
+  // { role: 'owner' | 'admin' | 'member', groupId?, memberId? } | null, cached on the request
   const identify = req => {
     if (req._staff !== undefined) return req._staff;
     const t = bearer(req);
     let id = null;
     if (t !== '') {
       if (ownerEnabled && safeEqual(t, ownerExpected)) id = { role: 'owner' };
-      else if (legacyOn() && safeEqual(t, expected)) id = { role: 'admin', groupId: adminGroupId, legacy: true };
-      else if (members && t.startsWith('m1.')) {
+      else if (members && (t.startsWith('m1.') || t.startsWith('g1.'))) {
         const r = members.resolveToken(t);
         if (r) id = { role: r.role, groupId: r.groupId, memberId: r.memberId };
       }
@@ -125,17 +114,13 @@ function createAuth(password, { ownerPassword = '', adminGroupId = 1, members = 
     return adminAuth(req, res, next);
   };
   return {
-    token: expected,
     ownerEnabled,
     ownerToken: ownerExpected,
-    adminGroupId,
     identify,
     roleOf,
     isAdminRequest,
     adminAuth,
     guard,
-    legacyOn,
-    checkPassword: pw => legacyOn() && typeof pw === 'string' && safeEqual(pw, password),
     checkOwnerPassword: pw => ownerEnabled && typeof pw === 'string' && safeEqual(pw, ownerPassword),
   };
 }
@@ -191,7 +176,7 @@ const publicMemberProfile = m => pick(m, ['id', 'name', 'profession', 'phone', '
 const publicCatalogMember = m => pick(m, ['id', 'name', 'profession', 'phone', 'photo', 'socials']);
 
 module.exports = {
-  PUBLIC_ROUTES, isPublicRoute, normalizePath, makeStaticToken, makeOwnerToken, createAuth, createLoginLimiter,
+  PUBLIC_ROUTES, isPublicRoute, normalizePath, makeOwnerToken, createAuth, createLoginLimiter,
   clientIp, PUBLIC_SETTING_KEYS, filterSettings,
   publicMemberList, publicMemberProfile, publicCatalogMember,
 };

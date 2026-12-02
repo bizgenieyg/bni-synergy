@@ -22,7 +22,8 @@ const A = 1;
 const B = groups.createGroup({ name: 'Second Group', slug: 'second-grp' }).group.id;
 dbm.insertMember({ name: 'Member A', phone: '0501000001', groupId: A });
 dbm.insertMember({ name: 'Member B', phone: '0502000002', groupId: B });
-const adminH = (extra = {}) => ({ Authorization: 'Bearer ' + auth.makeStaticToken('adm-pw'), ...extra });
+const { adminOf } = require('./helpers/admin');
+const adminH = (extra = {}) => ({ Authorization: 'Bearer ' + adminOf(dbm, 1).token, ...extra });
 const ownerH = (extra = {}) => ({ Authorization: 'Bearer ' + auth.makeOwnerToken('own-pw'), ...extra });
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -31,7 +32,7 @@ async function start(env) {
   const port = 38000 + Math.floor(Math.random() * 1500);
   const base = `http://127.0.0.1:${port}`;
   const srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, stdio: 'ignore',
-    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', ADMIN_PASSWORD: 'adm-pw', WAHA_URL: 'http://127.0.0.1:1', MAIL_INTAKE_SECRET: '', OWNER_PASSWORD: '', ...env } });
+    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', GROUP_PASSWORD_KEY: 'test-group-key', ADMIN_PASSWORD: 'adm-pw', WAHA_URL: 'http://127.0.0.1:1', MAIL_INTAKE_SECRET: '', OWNER_PASSWORD: '', ...env } });
   servers.push(srv);
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/api/test')).ok) return base; } catch {} await wait(250); }
   assert.fail('server did not start');
@@ -52,13 +53,6 @@ test('without OWNER_PASSWORD: the server starts, /owner and /api/owner/* are 404
   assert.equal((await call(base, '/api/owner/groups', { headers: ownerH() })).status, 404);
   assert.equal((await call(base, '/api/owner/login', { method: 'POST', body: JSON.stringify({ password: 'own-pw' }) })).status, 404);
   assert.equal((await call(base, '/api/group', { headers: adminH() })).status, 200);          // the group admin works as before
-});
-
-test('OWNER_PASSWORD equal to ADMIN_PASSWORD keeps the panel off', async () => {
-  const base = await start({ OWNER_PASSWORD: 'adm-pw' });
-  assert.equal((await fetch(base + '/owner')).status, 404);
-  assert.equal((await call(base, '/api/owner/login', { method: 'POST', body: JSON.stringify({ password: 'adm-pw' }) })).status, 404);
-  assert.equal((await call(base, '/api/owner/groups', { headers: adminH() })).status, 404);
 });
 
 // ─── with the panel on ────────────────────────────────────────────────────────────────────────────
@@ -93,7 +87,6 @@ test('tokens: admin token -> /api/owner/* is 403, no token 401, owner token work
   for (const k of ['name', 'slug', 'status', 'whatsapp', 'members', 'guests']) assert.ok(k in g1, k);
   assert.ok(g1.members >= 1 && typeof g1.guests === 'number');
   assert.equal(r.body.find(g => g.id === B).members, 1);
-  assert.notEqual(auth.makeOwnerToken('own-pw'), auth.makeStaticToken('own-pw'));
 });
 
 test('group admin: the group comes from the token; another group in header/parameter is 403; without a header it works', async () => {
@@ -128,8 +121,9 @@ test('login: wrong password 401, right one gives the owner token; the admin pass
   assert.equal((await login('adm-pw')).status, 401);
   assert.equal((await login('wrong')).status, 401);
   assert.equal((await login(undefined)).status, 401);
-  // the admin login does not give an owner token and the owner password does not log in as admin
+  // there is no shared admin login any more: the old endpoint is gone and the owner password does not sign in a group
   assert.equal((await call(base, '/api/admin/login', { method: 'POST', body: JSON.stringify({ password: 'own-pw' }) })).status, 401);
+  assert.equal((await call(base, '/api/auth/login', { method: 'POST', body: JSON.stringify({ group_id: 1, password: 'own-pw' }) })).status, 401);
   // attempts are limited per address (10 failures in the window)
   let last = 0;
   for (let i = 0; i < 12; i++) last = (await login('bad-' + i)).status;
