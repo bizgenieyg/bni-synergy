@@ -50,6 +50,8 @@ test('validate: unknown placeholder (named), empty text, required password field
   assert.equal(M.validate('birthday', '   ').code, 'empty');
   assert.equal(M.validate('password_new', 'Your pass: {password}').placeholder, 'login_link');
   assert.equal(M.validate('password_new', 'Link {login_link}').placeholder, 'password');
+  assert.equal(M.validate('password_admin_welcome', 'Only {password}').placeholder, 'login_link');
+  assert.equal(M.validate('password_admin_welcome', 'Only {login_link}').placeholder, 'password');
   assert.equal(M.validate('password_forgot', 'p {password} l {login_link}'), null);
   assert.equal(M.validate('birthday', 'Hi [[{member_first_name}').code, 'brackets');
   assert.equal(M.validate('nokey', 'x').code, 'unknown_key');
@@ -125,12 +127,14 @@ test('group 1: guide, voting (open + 7 variants), contacts (5 variants), catalog
   assert.equal(msgs.birthday(G, { name: 'Дмитрий Левин' }), legacy.birthdayText({ name: 'Дмитрий Левин' }, 'BNI SYNERGY'));
   const member = { name: 'Дмитрий Левин', name_he: '' };
   // the password messages were rewritten in task 18 (personal password of an admin, group password): not "old texts", checked by content
-  for (const key of ['password_new', 'password_forgot', 'password_group', 'password_group_admin', 'password_group_changed']) {
+  for (const key of ['password_new', 'password_forgot', 'password_group', 'password_admin_welcome', 'password_group_changed']) {
     const t = msgs.password(G, key, member, 'DL123456');
-    assert.ok(t.includes('DL123456') && t.includes('https://bnisynergy.biz/login?group=synergy') && t.startsWith('Здравствуйте, Дмитрий Левин!'), key);
+    assert.ok(t.includes('DL123456') && t.includes('https://bnisynergy.biz/login?group=synergy'), key);
+    if (key !== 'password_admin_welcome') assert.ok(t.startsWith('Здравствуйте, Дмитрий Левин!'), key);
   }
-  assert.match(msgs.password(G, 'password_group_admin', member, 'X'), /Для прав администратора/);
-  assert.doesNotMatch(msgs.password(G, 'password_group', member, 'X'), /Для прав администратора/);
+  // the welcome text of a new admin is fixed by the owner, word for word
+  assert.equal(msgs.password(G, 'password_admin_welcome', member, 'DL123456'),
+    'Вы — админ группы BNI SYNERGY. Чтобы вам стали доступны изменения, выйдите из системы и войдите заново с вашим личным паролем: DL123456\nВход: https://bnisynergy.biz/login?group=synergy');
 });
 
 // ─── Templates are per group ───────────────────────────────────────────────────────────────────────────────
@@ -174,7 +178,7 @@ test('a new Hebrew group gets the Hebrew drafts; the list has who/when data and 
   assert.match(msgs.birthday(H, { name: 'דן לוי' }), /^🎂 מזל טוב ליום ההולדת, דן!/);
   const list = msgs.list(H);
   assert.equal(list.length, Object.keys(defaults.KEYS).length);
-  assert.deepEqual(list.filter(x => x.locked).map(x => x.key).sort(), ['password_forgot', 'password_group', 'password_group_admin', 'password_group_changed', 'password_new']);
+  assert.deepEqual(list.filter(x => x.locked).map(x => x.key).sort(), ['password_admin_welcome', 'password_forgot', 'password_group', 'password_group_changed', 'password_new']);
   msgs.save(H, 'catalog', { body: 'x {group_name}' }, null);
   assert.ok(msgs.list(H).find(x => x.key === 'catalog').updated_at);
   // a Hebrew group renders the date in Hebrew
@@ -337,7 +341,7 @@ test('server: start; a group admin and a member of group 1 sign in', async () =>
   await new Promise(r => waha.listen(0, '127.0.0.1', r));
   const port = 41700 + Math.floor(Math.random() * 300); url0 = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, ['server.js'], { cwd: ROOT, stdio: 'ignore',
-    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', GROUP_PASSWORD_KEY: 'test-group-key', ADMIN_PASSWORD: 'legacy-pw', OWNER_PASSWORD: 'owner-pw', WAHA_URL: `http://127.0.0.1:${waha.address().port}`, MAIL_INTAKE_SECRET: '' } });
+    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', PASSWORD_AUTOSEND: '0', ADMIN_PASSWORD: 'legacy-pw', OWNER_PASSWORD: 'owner-pw', WAHA_URL: `http://127.0.0.1:${waha.address().port}`, MAIL_INTAKE_SECRET: '' } });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(url0 + '/api/test')).ok) break; } catch {} await wait(250); }
   const login = pw => j('/api/auth/login', { body: { group_id: 1, password: pw }, headers: { 'X-Real-IP': `6.6.6.${Math.floor(Math.random() * 250)}` } });
   tokAdmin = (await login('MA100001')).body.token; tokMember = (await login('legacy-pw')).body.token;       // ADMIN_PASSWORD became the password of group 1: role member

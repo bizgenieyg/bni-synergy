@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import {
   LayoutDashboard, Users, Vote, ChevronRight, ChevronLeft, ChevronDown, LogOut,
   Plus, Trash2, Edit2, Check, X, Search, Download, Send, Phone,
-  RefreshCw, MessageCircle, UserCheck, Loader2, TrendingUp,
+  ShieldCheck, MessageCircle, UserCheck, Loader2, TrendingUp,
   DollarSign, Handshake, Trophy, CheckCircle2, Presentation,
   Instagram, Linkedin, Facebook, Globe, Upload, Camera, MessageSquare, Calendar, Menu, Settings, Mail, KeyRound
 } from 'lucide-react'
@@ -541,8 +541,8 @@ function DatePickerInput({ value, onChange, placeholder = 'DD/MM/YY' }:
 
 // ─── Member Edit Modal ───────────────────────────────────────────────────────
 
-function MemberModal({ member, positions, assigned, onClose, onSaved, readOnlyRole = false }:
-  { member: Member | null; positions: PositionDef[]; assigned: PositionAssignment[]; onClose: () => void; onSaved: (m: Member, wasNew?: boolean) => void; readOnlyRole?: boolean }) {
+function MemberModal({ member, positions, assigned, onClose, onSaved, readOnlyRole = false, phoneLocked = false }:
+  { member: Member | null; positions: PositionDef[]; assigned: PositionAssignment[]; onClose: () => void; onSaved: (m: Member, wasNew?: boolean) => void; readOnlyRole?: boolean; phoneLocked?: boolean }) {
   const self = false   // task 18: the group-password role edits ANY card (phone included); positions, activity and history are the admins'
   const { t, i18n } = useTranslation()
   const [selPos, setSelPos] = useState<Record<number, { on: boolean; head: boolean }>>(() =>
@@ -651,7 +651,7 @@ function MemberModal({ member, positions, assigned, onClose, onSaved, readOnlyRo
         <input value={form[key] as string}
           onChange={e => setForm(f => ({ ...f, [key]: e.target.value }))}
           placeholder={placeholder}
-          disabled={self && (key === 'name' || key === 'phone')}
+          disabled={(self && (key === 'name' || key === 'phone')) || (phoneLocked && key === 'phone')}
           {...(key === 'phone' || key === 'birthday' ? { dir: 'ltr' as const } : {})}
           className={cn('w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-red-400', (key === 'phone' || key === 'birthday') && LTR_INPUT)} />
       )}
@@ -720,7 +720,6 @@ function MemberModal({ member, positions, assigned, onClose, onSaved, readOnlyRo
             </div>
             {field('phone', t('memberModal.phoneLabel'), t('memberModal.phonePlaceholder'))}
             {field('birthday', t('memberModal.birthdayLabel'), t('memberModal.birthdayPlaceholder'))}
-            {!readOnlyRole && <div className="col-span-2">{field('active', t('memberModal.statusLabel'))}</div>}
           </div>
 
           {positions.length > 0 && !readOnlyRole && (
@@ -1648,13 +1647,12 @@ interface PwStatus {
   warnings: { at: string; reason: string }[]
 }
 
-// Passwords for the members of the group (task 18): rollout to everybody who has none yet, progress, warnings.
-// Used by the group admin (/admin) and by the owner (card of a group).
+// Personal passwords of the admins (task 18): they go out BY THEMSELVES; this panel only shows who has one, who signed in, progress and warnings.
+// Used by the owner (card of a group).
 function PasswordsPanel({ onDone }: { onDone?: () => void }) {
   const { t } = useTranslation()
   const ro = useRO()
   const [st, setSt] = useState<PwStatus | null>(null)
-  const [err, setErr] = useState('')
   const wasRunning = useRef(false)
   const load = useCallback(async () => {
     const r = await api('/api/passwords/status')
@@ -1669,13 +1667,6 @@ function PasswordsPanel({ onDone }: { onDone?: () => void }) {
     const id = setInterval(load, 3000)
     return () => clearInterval(id)
   }, [running, load, onDone])
-  const start = async () => {
-    setErr('')
-    const r = await api('/api/passwords/send', { method: 'POST' })
-    const d = await r.json().catch(() => ({}))
-    if (!r.ok) setErr(d.error === 'whatsapp_not_working' ? t('members.pwNoWhatsapp', { status: d.status || '' }) : (d.error || `HTTP ${r.status}`))
-    load()
-  }
   if (ro || !st) return null
   const job = st.job
   const wait = job?.next_at ? Math.max(0, Math.round((new Date(job.next_at).getTime() - Date.now()) / 1000)) : 0
@@ -1684,10 +1675,6 @@ function PasswordsPanel({ onDone }: { onDone?: () => void }) {
       <div className="flex items-center gap-3 flex-wrap">
         <KeyRound size={16} className="text-gray-400" />
         <span className="text-sm text-gray-700">{t('members.pwAdminsSummary', { sent: st.with_password, total: st.admins, logged: st.logged_in })}</span>
-        <button onClick={start} disabled={running || st.pending === 0}
-          className="ml-auto text-xs px-4 py-2 rounded-xl text-white font-medium disabled:opacity-40" style={{ background: RED }}>
-          {t('members.sendPasswords')}{st.pending > 0 ? ` (${st.pending})` : ''}
-        </button>
       </div>
       {job && (running || job.state !== 'idle') && (
         <p className="text-xs text-gray-500">
@@ -1696,7 +1683,6 @@ function PasswordsPanel({ onDone }: { onDone?: () => void }) {
           {job.state === 'aborted' && <span className="text-red-600"> — {t('members.pwAborted')}{job.reason ? `: ${job.reason}` : ''}</span>}
         </p>
       )}
-      {err && <p className="text-xs text-red-600">{err}</p>}
       {st.logged_in === 0 && <p className="text-xs text-amber-700">⚠️ {t('members.pwNoAdminSignedIn')}</p>}
       {st.warnings.map((w, i) => <p key={i} className="text-xs text-amber-700">⚠️ {w.reason}</p>)}
     </div>
@@ -1881,13 +1867,19 @@ function MembersSection() {
     load()
   }
 
-  const toggleActive = async (m: Member) => {
-    if (m.active) {
-      await api(`/api/members/${m.id}`, { method: 'DELETE' })
-    } else {
-      await api(`/api/members/${m.id}/activate`, { method: 'PATCH' })
-    }
-    setMembers(ms => ms.map(x => x.id === m.id ? { ...x, active: m.active ? 0 : 1 } : x))
+  // A deleted card is not brought back: the person is created anew
+  const removeMember = async (m: Member) => {
+    const r = await api(`/api/members/${m.id}`, { method: 'DELETE' })
+    if (r.ok) setMembers(ms => ms.map(x => x.id === m.id ? { ...x, active: 0 } : x))
+  }
+  // A card with a position that grants admin rights: its phone and its deletion are protected from the group-password role
+  const isAdminCard = (m: Member) => (assignments[m.id] || []).some(a => !!positionDefs.find(x => x.id === a.position_id)?.grants_admin)
+  const sendPersonalPassword = async (m: Member) => {
+    if (!window.confirm(t('members.pwSendOneConfirm', { name: m.name }))) return
+    setGpMsg('')
+    const r = await api(`/api/members/${m.id}/password/send`, { method: 'POST' })
+    const d = await r.json().catch(() => ({}))
+    setGpMsg(r.ok ? t('members.pwSentOne', { name: m.name }) : d.error === 'whatsapp_not_working' ? t('members.pwNoWhatsapp', { status: d.status || '' }) : (d.error || `HTTP ${r.status}`))
   }
 
   const enterReorder = () => {
@@ -2096,11 +2088,14 @@ function MembersSection() {
                         className="p-1.5 rounded-lg hover:bg-blue-50 text-gray-400 hover:text-blue-600" title={t('members.inviteTitle')}>
                         <UserCheck size={14} />
                       </button>}
-                      {(m.active || !ro) && <button onClick={() => toggleActive(m)}
-                        className={cn('p-1.5 rounded-lg text-gray-400 transition-colors',
-                          m.active ? 'hover:bg-red-50 hover:text-red-500' : 'hover:bg-green-50 hover:text-green-500')}
-                        title={m.active ? t('members.deactivate') : t('members.activate')}>
-                        {m.active ? <Trash2 size={14} /> : <RefreshCw size={14} />}
+                      {!ro && m.active && isAdminCard(m) ? <button onClick={() => sendPersonalPassword(m)}
+                        className="p-1.5 rounded-lg hover:bg-amber-50 text-gray-400 hover:text-amber-600" title={t('members.pwSendOne')}>
+                        <ShieldCheck size={14} />
+                      </button> : null}
+                      {m.active && !(ro && isAdminCard(m)) && <button onClick={() => removeMember(m)}
+                        className="p-1.5 rounded-lg text-gray-400 transition-colors hover:bg-red-50 hover:text-red-500"
+                        title={t('members.deactivate')}>
+                        <Trash2 size={14} />
                       </button>}
                     </div>
                   </td>
@@ -2125,6 +2120,7 @@ function MembersSection() {
             onClose={() => setEditingMember(undefined)}
             onSaved={onSaved}
             readOnlyRole={ro}
+            phoneLocked={ro && !!editingMember && isAdminCard(editingMember)}
           />
         )}
         {inviteModal && (

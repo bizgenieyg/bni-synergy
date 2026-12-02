@@ -243,44 +243,58 @@ from the server, never from the browser.
 
 - **Two kinds of password.**
   - **Password of the group** (one for everybody): role **member**: reads EVERY section of his group, edits ONLY the members' catalog (create,
-    edit any card, phone included, delete = deactivate, photo, socials). Every other write (guests, voting, Group Value, presentations, settings,
-    messages, schedule, mailings, positions, restoring a card) is a 403; no WhatsApp pairing. The buttons are hidden in the UI.
+    edit any card, phone included, delete = deactivate, photo, socials). **Exception: the card of an admin** (a member with a `grants_admin` position):
+    the phone and the deletion are 403 for this role (otherwise a member could put his number on an admin's card and get the admin's personal
+    password through "Forgot password?"). Every other write (guests, voting, Group Value, presentations, settings, messages, schedule, mailings,
+    positions) is a 403; no WhatsApp pairing. The buttons are hidden in the UI.
   - **Personal password of an admin** (positions with `grants_admin`: head, deputy, treasurer): role **admin**: everything in his group except what
-    is the owner's (creating/connecting/activating groups, imports, `test_mode`, the bulk rollout of personal passwords).
+    is the owner's (creating/connecting/activating groups, imports, `test_mode`).
   - The owner: `/owner` with `OWNER_PASSWORD`, everything in every group.
 - **Format.** Group password `<Slug><4 digits>` (`Agamim4821`; the Latin name comes from the slug); personal `<2 initials><6 digits>` (`YG482193`, Russian
   and Hebrew names are transliterated). Case and spaces do not matter. A group password never equals a personal password of the same group.
 - **Storage.** Admins: `members.password_hash` (scrypt, salt) + `password_lookup` (HMAC-SHA256 of `group_id:password` with `PASSWORD_PEPPER`),
-  unique per group, `password_set_at`, `last_login_at`. Group: `groups.group_password_lookup` (same HMAC) and `group_password_enc` (AES-256-GCM,
-  key from `GROUP_PASSWORD_KEY`) because the system must SEND it again; `group_password_version` grows with every change. No plain password is
+  unique per group, `password_set_at`, `last_login_at`. Group: `groups.group_password_lookup` (same HMAC) and `group_password_enc` (AES-256-GCM)
+  because the system must SEND it again; `group_password_version` grows with every change. No plain password is
   stored or logged; the decrypted group password is returned only to an admin of the group (or the owner) by "Показать".
-- **`PASSWORD_PEPPER` and `GROUP_PASSWORD_KEY`** are required (the server does not start without them): `openssl rand -hex 32` each, in `.env`.
-  **Never change them after passwords were issued**: all passwords in all groups would stop working. Keep copies elsewhere.
+- **One secret: `PASSWORD_PEPPER`** (required, the server does not start without it): `openssl rand -hex 32` in `.env`. Every key is derived from it
+  with HKDF-SHA256 and its own `info`: `password-lookup` (the HMAC of the lookups) and `group-password-enc` (the AES key), so the two keys differ.
+  There is no `GROUP_PASSWORD_KEY`. **Never change the pepper after passwords were issued**: all passwords in all groups would stop working.
+  Keep a copy elsewhere.
 - **Roles** are read from the positions on every request. Taking a position away ends the admin's personal session at the next request (401)
   and his personal password stops working; he can still sign in with the group password as a member.
 - **Changing the group password** ("Сменить пароль группы и разослать всем", admin): the old password stops working at once AND every session
   made with it ends (the version in the token). Nothing is changed unless WhatsApp of the group is `WORKING`.
 - **Sending** (only while the group's WhatsApp is `WORKING`; batches of 10, 10-50 s between messages, 5-10 min between batches; progress in the UI; a rerun
-  skips those who already got the CURRENT password; a group in `test_mode` sends to `MAIL_INTAKE_TEST_PHONE`; texts are templates of the group, task 19):
-  - owner, group card: "Выдать пароли админам" (personal passwords to admins who have none) and "Выслать новый личный пароль" per admin;
-  - admin, group settings: "Разослать пароль группы всем участникам" (admins get the text that says their admin rights need the personal password),
-    "Сменить пароль группы и разослать всем", "Показать";
+  skips those who already got the CURRENT password; texts are templates of the group, task 19). **Password messages ignore `groups.test_mode`**
+  (it belongs to the messages made from received letters): they always go to the phone on the card.
+  - **Personal passwords of admins go out by themselves** (template `password_admin_welcome`, locked). A check runs at the start (after 20 s) and every
+    10 minutes, and right after a group is activated and after a position with `grants_admin` is given: every admin of an `active` group who has no
+    personal password and no mark that one was sent gets one. WhatsApp not `WORKING`: nothing is sent, a warning in the log, the next check tries
+    again. Idempotent and restart-safe: `password_sent_at` is written right after the send. A failed number is tried 3 times until the next restart.
+    A phone that was put on a card with the group password and not confirmed by an admin since (journal) gets no automatic password; the
+    button below still works. `PASSWORD_AUTOSEND=0` switches the timer off (the tests do).
+  - admin or owner, per admin: "Выслать новый личный пароль" (an admin who lost the message; the old password stops working);
+  - admin, group settings: "Разослать пароль группы всем участникам" (everybody, admins too, get the same text), "Сменить пароль группы и разослать
+    всем", "Показать". Nothing is sent to the members of group 1 by the deploy;
   - anybody of the group: after adding a card, "Выслать пароль группы этому участнику" (the same member at most once per 15 min).
 - **Forgot password?** (`/forgot`): group + phone; the answer is ALWAYS the same. A member gets the group password; an admin gets it AND a new personal
-  password (the old personal one works until he signs in with the new one). Only to the phone on the card. Limits: a phone once per 15 min and 3 a day,
+  password (the old personal one works until he signs in with the new one), unless the phone on his card came from the group password (then only
+  the group password goes out). Only to the phone on the card. Limits: a phone once per 15 min and 3 a day,
   an IP 5 an hour; WhatsApp not `WORKING`: same answer, a warning in the log and in the admin.
 - **Brute force**: 10 failed logins / 15 min per IP (429); more than 30 failed logins on one group in 15 min slow every login to that group (5 s) and log
   a warning. The log has IP, group and result (also successes with role), never the typed password.
 - **Journal of the catalog** (`member_changes`): field, old and new value, when, who (an admin by id; the group password as "group password" + IP; the owner).
-  In a card an admin sees "История изменений" with "Откатить" for each change. A card deleted by a member is only deactivated; an admin restores it
-  (the button, or reverting the change). The old photo file stays on disk so a photo change can be reverted.
+  In a card an admin sees "История изменений" with "Откатить" for each EDIT of a field. A card deleted by anybody is only deactivated and is NOT
+  brought back (no button, no route, no revert; the person is created anew and the old card gives the name up); a replaced photo is journaled but
+  not revertible (the old file is deleted).
 - **Sign-ins**: "Последний вход" of admins in "Участники"; in group settings the number of sign-ins with the group password in 7 / 30 days (no names).
 - **ADMIN_PASSWORD** gives NO rights any more. At the start its value becomes the password of group 1 ONCE (while that group has none) and works as a
   group password (member rights). The variable is not used by the code after that: delete it from `.env` yourself. `scripts/disable-legacy-admin.js`
   and `/api/admin/login` are gone. Groups without a password get a generated one at the start (and when the owner creates a group).
-- **Order for group 1 on the first deploy**: 1) deploy, set `GROUP_PASSWORD_KEY` in `.env` BEFORE the restart; 2) the owner issues personal passwords to the
-  admins (card of group 1 in `/owner`: "Выдать пароли админам"); 3) they sign in; 4) only then "Разослать пароль группы всем участникам". Until an admin has
-  signed in, the owner panel warns that everybody works with member rights only.
+- **Group 1 on the first deploy**: nothing to add to `.env` (the pepper is there). The group password of group 1 is the current `ADMIN_PASSWORD`, so
+  the members notice nothing except that it no longer gives admin rights. The admins (head, deputy, treasurer) get their personal passwords
+  by themselves within minutes of the restart (group 1 is `active`; WhatsApp must be `WORKING`) with the text "log out and sign in again with your
+  personal password". Nothing is sent to the other members. Until an admin has signed in, the owner panel warns about it.
 - Tests: `tests/member-auth.test.js`, `tests/helpers/admin.js` (a signed-in admin / group session for the other server tests).
 
 ## Directory of BNI chapters (task 17h)

@@ -221,6 +221,8 @@ const TEMPLATES = {
 Вход: {login_link}
 
 Прежний личный пароль работает, пока вы не войдёте с новым. Никому не пересылайте этот пароль.`,
+    password_admin_welcome: `Вы — админ группы {group_name}. Чтобы вам стали доступны изменения, выйдите из системы и войдите заново с вашим личным паролем: {password}
+Вход: {login_link}`,
     password_group: `Здравствуйте, {member_name}!
 
 Это система вашей группы {group_name} (BNI). Пароль группы один для всех участников: с ним можно смотреть все разделы и править каталог участников.
@@ -228,17 +230,6 @@ const TEMPLATES = {
 Пароль группы: {password}
 Группа при входе: {group_name}
 Вход: {login_link}
-
-Не пересылайте пароль за пределы группы.`,
-    password_group_admin: `Здравствуйте, {member_name}!
-
-Это система вашей группы {group_name} (BNI). Пароль группы один для всех участников: с ним можно смотреть все разделы и править каталог участников.
-
-Пароль группы: {password}
-Группа при входе: {group_name}
-Вход: {login_link}
-
-Важно: пароль группы даёт только права участника. Для прав администратора входите по своему личному паролю.
 
 Не пересылайте пароль за пределы группы.`,
     password_group_changed: `Здравствуйте, {member_name}!
@@ -454,6 +445,8 @@ const TEMPLATES = {
 כניסה: {login_link}
 
 הסיסמה האישית הקודמת תעבוד עד שתיכנס עם החדשה. אל תעביר את הסיסמה הזו לאף אחד.`,
+    password_admin_welcome: `אתה מנהל הקבוצה {group_name}. כדי שיתאפשרו לך שינויים, התנתק מהמערכת והיכנס מחדש עם הסיסמה האישית שלך: {password}
+כניסה: {login_link}`,
     password_group: `שלום {member_name},
 
 זו מערכת הקבוצה שלך {group_name} (BNI). סיסמת הקבוצה אחת לכל החברים: איתה אפשר לראות את כל החלקים ולערוך את מדריך החברים.
@@ -461,17 +454,6 @@ const TEMPLATES = {
 סיסמת הקבוצה: {password}
 קבוצה בכניסה: {group_name}
 כניסה: {login_link}
-
-אל תעביר את הסיסמה מחוץ לקבוצה.`,
-    password_group_admin: `שלום {member_name},
-
-זו מערכת הקבוצה שלך {group_name} (BNI). סיסמת הקבוצה אחת לכל החברים: איתה אפשר לראות את כל החלקים ולערוך את מדריך החברים.
-
-סיסמת הקבוצה: {password}
-קבוצה בכניסה: {group_name}
-כניסה: {login_link}
-
-חשוב: סיסמת הקבוצה נותנת הרשאות של חבר בלבד. להרשאות מנהל היכנס עם הסיסמה האישית שלך.
 
 אל תעביר את הסיסמה מחוץ לקבוצה.`,
     password_group_changed: `שלום {member_name},
@@ -507,7 +489,7 @@ const KEYS = {
   password_new:           { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
   password_forgot:        { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
   password_group:         { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
-  password_group_admin:   { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
+  password_admin_welcome: { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
   password_group_changed: { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
 };
 // anti-spam variants: one of the enabled variants is picked at random for every guest

@@ -9,13 +9,6 @@ if (!process.env.PASSWORD_PEPPER) {
   process.exit(1);
 }
 
-// The password of a group is stored encrypted (AES-256-GCM): the system must be able to send it to the members again.
-// Do not change this key after the group passwords were issued: they could not be read any more.
-if (!process.env.GROUP_PASSWORD_KEY) {
-  console.error('FATAL: GROUP_PASSWORD_KEY is not set. Set it in .env (openssl rand -hex 32) and restart (the server will not start without it).');
-  process.exit(1);
-}
-
 const express              = require('express');
 const cors                 = require('cors');
 const path                 = require('path');
@@ -135,7 +128,7 @@ app.use('/api', (req, res, next) => { const j = res.json.bind(res); res.json = b
 
 const crypto = require('crypto');
 const OWNER_PASSWORD = process.env.OWNER_PASSWORD || '';
-const mauth = require('./services/memberAuth').createMemberAuth(db, process.env.PASSWORD_PEPPER, { groupKey: process.env.GROUP_PASSWORD_KEY });
+const mauth = require('./services/memberAuth').createMemberAuth(db, process.env.PASSWORD_PEPPER);
 const auth = authGuard.createAuth({ ownerPassword: OWNER_PASSWORD, members: mauth });
 if (!OWNER_PASSWORD) console.log('[Owner] OWNER_PASSWORD is not set: the owner panel (/owner, /api/owner/*) is off');
 const adminAuth = auth.adminAuth;
@@ -178,8 +171,7 @@ const PAUSE_SCALE = Number(process.env.PASSWORD_PAUSE_SCALE ?? 1);
 const scaled = ([a, b]) => [Math.round(a * PAUSE_SCALE), Math.round(b * PAUSE_SCALE)];
 const passwordMailer = require('./services/passwordMailer').createPasswordMailer({
   dbm: db, groups, mauth, messages, baseUrl: PUBLIC_BASE,
-  wa: gid => { const g = groups.getGroup(gid); return whatsapp.forSession(g && g.waha_session); },   // the group's own session, even while it is in setup
-  testPhone: () => process.env.MAIL_INTAKE_TEST_PHONE || '',
+  wa: gid => { const g = groups.getGroup(gid); return whatsapp.forSession(g && g.waha_session); },   // the group's own session
   pauses: { message: scaled([10_000, 50_000]), batch: scaled([300_000, 600_000]) },
 });
 
@@ -336,8 +328,9 @@ app.use('/api', (req, res, next) => {
 });
 
 // A person who signed in with the GROUP password (role "member") SEES everything of his group but CHANGES only the members'
-// catalog: any card (create, edit, delete = deactivate, photo, socials, phone) and "send the group password to this member".
-// Every other write (guests, voting, settings, messages, schedule, mailings, positions, restoring a card) is a 403.
+// catalog: any card (create, edit, delete = deactivate, photo, socials, phone) and "send the group password to this member"
+// (except the phone and the deletion of an ADMIN's card, see below). Every other write (guests, voting, settings, messages,
+// schedule, mailings, positions) is a 403.
 // WhatsApp pairing (QR, code, restart) is closed to him too; he sees only the status. Every change goes to the journal.
 const MEMBER_WRITES = [
   ['POST',   /^\/api\/members$/],
@@ -355,7 +348,18 @@ app.use('/api', (req, res, next) => {
   if (/^\/api\/waha(\/|$)/.test(p) && !(req.method === 'GET' && p === '/api/waha/status')) return res.status(403).json({ error: 'forbidden' });
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   if (!MEMBER_WRITES.some(([m, re]) => m === req.method && re.test(p))) return res.status(403).json({ error: 'forbidden: read-only access' });
-  if (req.body && typeof req.body === 'object') delete req.body.active;      // bringing a card back is the admin's
+  // The cards of ADMINS (a position with grants_admin) are protected: with the group password nobody may change their phone
+  // (the phone receives the personal password on "Forgot password?") or delete them. Everything else on such a card, and every
+  // other card, stays open. Positions are not in the allowlist above at all.
+  const target = /^\/api\/members\/(\d+)(\/|$)/.exec(p);
+  if (target && ['PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    const m = db.getMemberById(Number(target[1]));
+    if (m && m.group_id === req.groupId && mauth.isAdminMember(m)) {
+      const phoneChange = req.body && typeof req.body === 'object' && req.body.phone !== undefined && req.body.phone !== null
+        && db.normalizePhone(String(req.body.phone)) !== m.phone;
+      if (req.method === 'DELETE' || phoneChange) return res.status(403).json({ error: 'forbidden: only an admin can change the phone or delete the card of an admin' });
+    }
+  }
   next();
 });
 
@@ -757,6 +761,9 @@ app.post('/api/members', (req, res) => {
   if (!name) return res.status(400).json({ error: 'name обязателен' });
   if (!db.normalizePhone(phone || '')) return res.status(400).json({ error: 'Телефон участника обязателен' });
   try {
+    // A deleted (inactive) card is not brought back: the person is created anew. His old card gives the name up (the name is unique).
+    const gone = db.db.prepare('SELECT id, name FROM members WHERE name = ? AND active = 0 AND group_id = ?').get(String(name).trim(), req.groupId);
+    if (gone) db.db.prepare('UPDATE members SET name = ? WHERE id = ?').run(`${gone.name} (deleted #${gone.id})`, gone.id);
     const id = db.insertMember({ name, profession, name_he, phone, birthday, groupId: req.groupId });
     memberChanges.record(req.groupId, id, null, memberChanges.snapshot(id), actorOf(req));
     res.json({ success: true, id });
@@ -777,6 +784,7 @@ app.put('/api/members/reorder', adminAuth, (req, res) => {
 
 app.put('/api/members/:id', (req, res) => {
   let member;
+  if (req.body && typeof req.body === 'object') delete req.body.active;      // a deleted card is not brought back: it is created anew
   try { member = memberChanges.track(req.groupId, Number(req.params.id), actorOf(req), () => db.updateMember(Number(req.params.id), req.body)); }
   catch (err) {
     if (/phone is required/.test(err.message)) return res.status(400).json({ error: 'Телефон участника обязателен' });
@@ -815,7 +823,10 @@ app.post('/api/members/:id/photo', upload.single('photo'), (req, res) => {
   const member = db.getMemberById(Number(req.params.id));
   if (!member) return res.status(404).json({ error: 'Участник не найден' });
 
-  // The old photo file stays on disk: an admin can revert the change (member_changes)
+  // Delete old photo file if filename changed
+  if (member.photo && member.photo !== req.file.filename) {
+    try { fs.unlinkSync(path.join(UPLOADS_DIR, member.photo)); } catch {}
+  }
   memberChanges.track(req.groupId, member.id, actorOf(req), () => db.updateMemberPhoto(member.id, req.file.filename));
   res.json({ success: true, url: `/uploads/${req.file.filename}` });
 });
@@ -824,13 +835,6 @@ app.patch('/api/members/:id/profile', (req, res) => {
   const member = memberChanges.track(req.groupId, Number(req.params.id), actorOf(req), () => db.updateMemberProfile(Number(req.params.id), req.body));
   if (!member) return res.status(404).json({ error: 'Участник не найден' });
   res.json({ success: true, member: auth.isAdminRequest(req) ? member : authGuard.publicMemberProfile(member) });
-});
-
-app.patch('/api/members/:id/activate', (req, res) => {
-  const member = db.getMemberById(Number(req.params.id));
-  if (!member) return res.status(404).json({ error: 'Участник не найден' });
-  memberChanges.track(req.groupId, member.id, actorOf(req), () => db.setMemberActive(member.id, 1));
-  res.json({ success: true });
 });
 
 app.get('/api/members/:id/socials', (req, res) => {
@@ -850,13 +854,11 @@ app.put('/api/members/:id/socials', (req, res) => {
 // ─── Passwords (task 18) ───
 const passwordReply = (res, out) => (out.error ? res.status(out.code || 400).json({ error: out.error, status: out.status }) : res.json(out));
 const roleIs = (...roles) => (req, res, next) => { const id = auth.identify(req); return id && roles.includes(id.role) ? next() : res.status(403).json({ error: 'forbidden' }); };
-// The rollout of personal passwords to the admins is the owner's (the button lives in the owner panel only).
-const ownerOnly = roleIs('owner');
 // Everything about the group password is an admin's (of this group) or the owner's: the Show button, the broadcast, the change.
 const staffAdmin = roleIs('admin', 'owner');
-app.post('/api/passwords/send', ownerOnly, async (req, res) => passwordReply(res, await passwordMailer.start(req.groupId)));
 app.get('/api/passwords/status', staffAdmin, (req, res) => res.json(passwordMailer.status(req.groupId)));
-app.post('/api/members/:id/password/send', ownerOnly, async (req, res) => passwordReply(res, await passwordMailer.sendNew(req.groupId, Number(req.params.id))));
+// Personal passwords of admins go out by themselves (autoSend); this button is for an admin who lost the message
+app.post('/api/members/:id/password/send', staffAdmin, async (req, res) => passwordReply(res, await passwordMailer.sendNew(req.groupId, Number(req.params.id))));
 
 // The group password: "Show" (decrypted, only for an admin), first password, send to all, change and send to all.
 app.get('/api/group-password', staffAdmin, (req, res) => {
@@ -1063,6 +1065,7 @@ app.get('/api/positions', (req, res) => {
 app.put('/api/members/:id/positions', (req, res) => {
   const r = groups.setMemberPositions(Number(req.params.id), req.body && req.body.positions);
   if (r.error) return res.status(400).json({ error: r.error });
+  passwordMailer.autoSend(req.groupId).catch(err => console.warn('[Passwords] auto send failed:', err.message));   // a new admin gets his personal password at once
   res.json({ success: true, positions: r.positions });
 });
 
@@ -1618,6 +1621,11 @@ const scheduler = require('./services/groupScheduler').createGroupScheduler({
 app.listen(PORT, () => {
   startWahaWatchdog();
   scheduler.start();
+  // Personal passwords of admins go out by themselves: at start and every 10 minutes (PASSWORD_AUTOSEND=0 switches it off; tests do)
+  if (process.env.PASSWORD_AUTOSEND !== '0') {
+    setTimeout(() => passwordMailer.autoSendAll(), 20_000).unref();
+    setInterval(() => passwordMailer.autoSendAll(), 10 * 60_000).unref();
+  }
   console.log(`\n🟢 BNI server running on http://localhost:${PORT}`);
   console.log(`   Guest form   : http://localhost:${PORT}/guest`);
   console.log(`   Member form  : http://localhost:${PORT}/member`);

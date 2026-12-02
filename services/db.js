@@ -1036,7 +1036,7 @@ db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS uq_members_pw_next_lookup ON members(group_id, password_next_lookup) WHERE password_next_lookup IS NOT NULL AND active = 1;
   CREATE TABLE IF NOT EXISTS platform_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
 `);
-// Task 18 (password of the group): one shared password per group. `lookup` finds the group, `enc` (AES-256-GCM, GROUP_PASSWORD_KEY)
+// Task 18 (password of the group): one shared password per group. `lookup` finds the group, `enc` (AES-256-GCM, key = HKDF of PASSWORD_PEPPER)
 // lets the system SEND the password to members; `version` grows with every change and ends every session of the old password.
 for (const [col, def] of [
   ['group_password_lookup', 'TEXT'], ['group_password_enc', 'TEXT'], ['group_password_set_at', 'TEXT'],

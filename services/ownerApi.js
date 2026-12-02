@@ -131,6 +131,7 @@ function createOwnerRouter(deps) {
     if (status === 'active') {
       const out = await groupSetup.activateGroup(db, groups, deps.waha, g.id);
       if (out.error) return res.status(409).json({ error: out.error, missing: out.missing || [] });
+      if (deps.passwords && deps.passwords.autoSend) deps.passwords.autoSend(g.id).catch(err => console.warn('[Passwords] auto send failed:', err.message));   // the admins get their personal passwords
       return res.json({ success: true, status: out.group.status });
     }
     if (status === 'setup') {
@@ -154,7 +155,7 @@ function createOwnerRouter(deps) {
     res.json(out);
   });
 
-  // Test mode of a group: every message of the group (BNI Connect letters, passwords) goes to MAIL_INTAKE_TEST_PHONE.
+  // Test mode of a group: the messages made from received letters (BNI Connect) go to MAIL_INTAKE_TEST_PHONE. It does NOT touch passwords.
   // Body { test_mode: true | false }. Owner only (this router).
   r.post('/groups/:id/test-mode', (req, res) => {
     const v = req.body && req.body.test_mode;
@@ -164,9 +165,8 @@ function createOwnerRouter(deps) {
     res.json({ success: true, test_mode: v ? 1 : 0 });
   });
 
-  // Password rollout of the ADMINS of a group (task 18): personal passwords. The password of the group itself is managed by its admins.
-  const reply = (res, out) => (out.error ? res.status(out.code || 400).json({ error: out.error, status: out.status }) : res.json(out));
-  r.post('/groups/:id/passwords/send', async (req, res) => reply(res, await deps.passwords.start(req.ownerGroup.id)));
+  // Status of the passwords of a group (task 18). Personal passwords of the admins go out by themselves (services/passwordMailer autoSend);
+  // the password of the group itself is managed by its admins.
   r.get('/groups/:id/passwords/status', (req, res) => res.json(deps.passwords.status(req.ownerGroup.id)));
 
   r.use((req, res) => res.status(404).json({ error: 'not found' }));

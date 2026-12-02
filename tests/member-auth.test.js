@@ -12,7 +12,6 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'memauth-'));
 process.env.DB_PATH = path.join(TMP, 'test.db');
 process.env.MAIL_INTAKE_DIR = path.join(TMP, 'mail');
 const PEPPER = 'test-pepper';
-const KEY = 'test-group-key';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -24,7 +23,7 @@ const { createMemberAuth } = require('../services/memberAuth');
 const { createPasswordMailer } = require('../services/passwordMailer');
 const { createMemberChanges } = require('../services/memberChanges');
 const groups = createGroups(dbm, { log: () => {} });
-const mauth = createMemberAuth(dbm, PEPPER, { groupKey: KEY });
+const mauth = createMemberAuth(dbm, PEPPER);
 const changes = createMemberChanges(dbm);
 
 let phoneSeq = 500100000;
@@ -117,11 +116,14 @@ test('storage: no plain password in the DB except the encrypted group password; 
   assert.match(grow.group_password_enc, /^gcm1\$[0-9a-f]{24}\$[0-9a-f]{32}\$[0-9a-f]+$/);
   assert.equal(mauth.revealGroupPassword(g1.id), gp);
   assert.equal(pw.decryptSecret('another-key', grow.group_password_enc), null);
-  assert.equal(pw.decryptSecret(KEY, grow.group_password_enc.slice(0, -2) + '00'), null);       // tampered
+  assert.equal(pw.decryptSecret(PEPPER, grow.group_password_enc.slice(0, -2) + '00'), null);       // tampered
   withGroupPassword(g1, 'Storea4821');
   assert.notEqual(dbm.db.prepare('SELECT group_password_enc e FROM groups WHERE id = ?').get(g1.id).e, grow.group_password_enc);   // fresh IV
-  assert.throws(() => createMemberAuth(dbm, PEPPER), /GROUP_PASSWORD_KEY is required/);
   assert.throws(() => createMemberAuth(dbm, ''), /PASSWORD_PEPPER is required/);
+  // one secret, separate keys: HKDF-SHA256 with its own `info` per purpose; the key is a pure function of the pepper (nothing else to configure)
+  assert.notDeepEqual(pw.deriveKey(PEPPER, 'password-lookup'), pw.deriveKey(PEPPER, 'group-password-enc'));
+  assert.deepEqual(pw.deriveKey(PEPPER, 'group-password-enc'), Buffer.from(require('crypto').hkdfSync('sha256', PEPPER, Buffer.alloc(0), 'group-password-enc', 32)));
+  assert.notDeepEqual(pw.deriveKey('other-pepper', 'group-password-enc'), pw.deriveKey(PEPPER, 'group-password-enc'));
 });
 
 test('login: the group password gives a member (no person), a personal password an admin; wrong group, wrong case of nothing else', () => {
@@ -198,26 +200,29 @@ function mailerFor(g, over = {}) {
   });
   const log = { log: m => logs.push(m), warn: m => logs.push(m), error: m => logs.push(m) };
   const mailer = createPasswordMailer({
-    dbm, groups, mauth, wa, baseUrl: 'https://example.test', testPhone: () => '0509999999', log,
+    dbm, groups, mauth, wa, baseUrl: 'https://example.test', log,
     sleep: async ms => { sleeps.push(ms); }, rand: (lo, hi) => hi, ...over,
   });
   return { mailer, sent, sleeps, logs, state };
 }
+const activate = g => dbm.db.prepare("UPDATE groups SET status = 'active' WHERE id = ?").run(g.id);
 const finish = async (mailer, gid) => { await mailer.jobs.get(gid).promise; return mailer.jobs.get(gid); };
 const personalIn = text => /\b[A-Z]{2}\d{6}\b/.exec(text)[0];
 const phoneKey = p => dbm.normalizePhone(p);
 const sentOf = (sent, m) => sent.filter(s => phoneKey(s.phone) === phoneKey(m.phone));
 
-test('rollout of personal passwords: only ADMINS get one; batches of 10, 10-50 s between messages, 5-10 min between batches; no duplicates on a rerun', async () => {
+test('automatic personal passwords: only ADMINS of an ACTIVE group get one; batches of 10, 10-50 s between messages, 5-10 min between batches; no duplicates on a rerun', async () => {
   const g = newGroup('roll'); withGroupPassword(g);
   const admins = Array.from({ length: 25 }, (_, i) => newAdmin(g, `Admin Number${i}`));
   const plain = Array.from({ length: 4 }, (_, i) => newMember(g, `Plain Number${i}`));
   const { mailer, sent, sleeps, logs } = mailerFor(g);
-  const r = await mailer.start(g.id);
+  assert.equal((await mailer.autoSend(g.id)).nothing, true); assert.equal(sent.length, 0);        // a group in setup: nothing goes out
+  activate(g);
+  const r = await mailer.autoSend(g.id);
   assert.equal(r.started, true);
   assert.equal(r.job.total, 25); assert.equal(r.job.batches, 3);
   const job = await finish(mailer, g.id);
-  assert.equal(job.state, 'done'); assert.equal(job.sent, 25); assert.equal(job.kind, 'admins');
+  assert.equal(job.state, 'done'); assert.equal(job.sent, 25); assert.equal(job.kind, 'welcome');
   assert.equal(sent.length, 25);
   for (const m of plain) assert.equal(sentOf(sent, m).length, 0, 'a plain member gets no personal password');
   assert.equal(sleeps.length, 24);
@@ -228,7 +233,7 @@ test('rollout of personal passwords: only ADMINS get one; batches of 10, 10-50 s
   assert.equal(sleeps.filter(ms => ms >= 300_000).length, 2);
   const first = sent[0].text;
   assert.match(first, /https:\/\/example\.test\/login\?group=roll/);
-  assert.ok(first.includes(g.name)); assert.match(first, /סיסמה/);
+  assert.ok(first.includes(g.name)); assert.match(first, /אתה מנהל הקבוצה/); assert.match(first, /התנתק מהמערכת והיכנס מחדש/);
   for (const s of sent) {
     const p = personalIn(s.text);
     const out = mauth.login(g.id, p);
@@ -237,40 +242,40 @@ test('rollout of personal passwords: only ADMINS get one; batches of 10, 10-50 s
     assert.ok(!logs.join('\n').includes(p), 'a password in the log');
   }
   sent.length = 0;
-  const again = await mailer.start(g.id);
+  const again = await mailer.autoSend(g.id);
   assert.equal(again.nothing, true); assert.equal(sent.length, 0);
   const st = mailer.status(g.id);
   assert.equal(st.pending, 0); assert.equal(st.admins, 25); assert.equal(st.with_password, 25); assert.equal(st.logged_in, 25);
   void admins;
 });
 
-test('rollout of personal passwords: refused without a WORKING WhatsApp; a failed message is retried on the next run only; 3 failures in a row stop it', async () => {
-  const g = newGroup('roll2'); const ms = Array.from({ length: 5 }, (_, i) => newAdmin(g, `Retry Man${i}`));
-  const { mailer, sent, state } = mailerFor(g);
+test('automatic personal passwords: nothing without a WORKING WhatsApp, sent after it recovers; a failed message is retried on the next run only; 3 failures in a row stop it', async () => {
+  const g = newGroup('roll2'); activate(g); const ms = Array.from({ length: 5 }, (_, i) => newAdmin(g, `Retry Man${i}`));
+  const { mailer, sent, state, logs } = mailerFor(g);
   state.status = 'SCAN_QR_CODE';
-  const no = await mailer.start(g.id);
+  const no = await mailer.autoSend(g.id);
   assert.equal(no.error, 'whatsapp_not_working'); assert.equal(no.status, 'SCAN_QR_CODE'); assert.equal(sent.length, 0);
   assert.equal(mailer.status(g.id).with_password, 0);
+  assert.ok(logs.some(l => /WhatsApp is SCAN_QR_CODE/.test(l)), 'a warning is logged');
   state.status = 'WORKING'; state.failFor.add(ms[2].phone);
-  await mailer.start(g.id); const j1 = await finish(mailer, g.id);
+  await mailer.autoSend(g.id); const j1 = await finish(mailer, g.id);
   assert.equal(j1.sent, 4); assert.equal(j1.failed, 1);
   assert.equal(rowOf(ms[2].id).password_hash, null);               // a failed send leaves no password behind
   state.failFor.clear(); sent.length = 0;
-  await mailer.start(g.id); const j2 = await finish(mailer, g.id);
+  await mailer.autoSend(g.id); const j2 = await finish(mailer, g.id);
   assert.equal(j2.sent, 1); assert.equal(sent.length, 1);
-  const g2 = newGroup('roll3'); const m2 = Array.from({ length: 6 }, (_, i) => newAdmin(g2, `Down Man${i}`));
+  const g2 = newGroup('roll3'); activate(g2); const m2 = Array.from({ length: 6 }, (_, i) => newAdmin(g2, `Down Man${i}`));
   const b = mailerFor(g2); m2.forEach(m => b.state.failFor.add(m.phone));
-  await b.mailer.start(g2.id); const j3 = await finish(b.mailer, g2.id);
+  await b.mailer.autoSend(g2.id); const j3 = await finish(b.mailer, g2.id);
   assert.equal(j3.state, 'aborted'); assert.equal(j3.failed, 3);
 });
 
-test('one admin: a new personal password replaces the old one; a plain member has none; test mode sends to the test phone', async () => {
-  const g = newGroup('roll4'); const m = newAdmin(g, 'Test Man'); const plain = newMember(g, 'Plain Man');
+test('one admin: a new personal password replaces the old one; a plain member has none; passwords ignore test_mode', async () => {
+  const g = newGroup('roll4'); activate(g); const m = newAdmin(g, 'Test Man'); const plain = newMember(g, 'Plain Man');
   dbm.db.prepare('UPDATE groups SET test_mode = 1 WHERE id = ?').run(g.id);
   const { mailer, sent, state } = mailerFor(g);
-  await mailer.start(g.id); await finish(mailer, g.id);
-  assert.equal(sent.length, 1); assert.equal(sent[0].phone, '0509999999'); assert.match(sent[0].text, /\[בדיקה\]/);
-  dbm.db.prepare('UPDATE groups SET test_mode = 0 WHERE id = ?').run(g.id);
+  await mailer.autoSend(g.id); await finish(mailer, g.id);
+  assert.equal(sent.length, 1); assert.equal(sent[0].phone, m.phone); assert.doesNotMatch(sent[0].text, /\[בדיקה\]/);   // test_mode=1: still the real phone, no test marker
   const old = personalIn(sent[0].text);
   assert.equal(mauth.login(g.id, old).kind, 'admin');
   assert.equal((await mailer.sendNew(g.id, m.id)).success, true);
@@ -284,7 +289,7 @@ test('one admin: a new personal password replaces the old one; a plain member ha
   assert.equal((await mailer.sendNew(g.id, other.id)).code, 404);
 });
 
-test('group password to everybody: admins get the text that says their rights need the personal password; batches, pauses, no duplicates', async () => {
+test('group password to everybody: admins get the same standard text as everybody; batches, pauses, no duplicates', async () => {
   const g = newGroup('bcast'); const gp = withGroupPassword(g);
   const admin = newAdmin(g, 'Head Man');
   const ms = Array.from({ length: 22 }, (_, i) => newMember(g, `Plain Member${i}`));
@@ -302,7 +307,8 @@ test('group password to everybody: admins get the text that says their rights ne
   });
   for (const s of sent) assert.ok(s.text.includes(gp), 'the group password is in the message');
   const toAdmin = sentOf(sent, admin)[0].text; const toPlain = sentOf(sent, ms[0])[0].text;
-  assert.match(toAdmin, /הרשאות מנהל/); assert.doesNotMatch(toPlain, /הרשאות מנהל/);
+  assert.equal(toAdmin.replace('Head Man', 'X'), toPlain.replace('Plain Member0', 'X'));   // one text for everybody, no special admin variant
+  assert.doesNotMatch(toAdmin, /הרשאות מנהל|התנתק/);
   assert.ok(!logs.join('\n').includes(gp), 'the group password is not logged');
   assert.equal(mailer.status(g.id).group_password.sent, 23); assert.equal(mailer.status(g.id).group_password.pending, 0);
   // a rerun sends to nobody; a member who joined later gets it alone
@@ -386,7 +392,7 @@ test('forgot password: a member gets the group password; an admin also gets a NE
   t += 60_000; sent.length = 0;
   assert.equal((await mailer.forgot(g.id, a.phone, '1.1.1.2')).sent, true);
   assert.equal(sent.length, 2);
-  assert.ok(sent.some(s => s.text.includes(gp) && /הרשאות מנהל/.test(s.text)));
+  assert.ok(sent.some(s => s.text.includes(gp)));
   const personal = personalIn(sent.find(s => !s.text.includes(gp)).text);
   assert.equal(mauth.login(g.id, 'FA111111').kind, 'admin', 'the old personal password still works');
   assert.ok(rowOf(a.id).password_next_hash);
@@ -411,9 +417,91 @@ test('forgot password: a member gets the group password; an admin also gets a NE
   assert.ok(!logs.join('\n').includes(gp) && !logs.join('\n').includes(personal));
 });
 
+test('passwords ignore test_mode: automatic, group broadcast, single send and "forgot" all go to the real phones', async () => {
+  const g = newGroup('tmode'); activate(g); withGroupPassword(g);
+  dbm.db.prepare('UPDATE groups SET test_mode = 1 WHERE id = ?').run(g.id);
+  const a1 = newAdmin(g, 'Real Admin'); const a2 = newAdmin(g, 'Real Admin2'); const p = newMember(g, 'Real Plain');
+  const { mailer, sent } = mailerFor(g);
+  await mailer.autoSend(g.id); await finish(mailer, g.id);
+  assert.deepEqual(sent.map(s => phoneKey(s.phone)).sort(), [phoneKey(a1.phone), phoneKey(a2.phone)].sort());
+  sent.length = 0;
+  await mailer.startGroupBroadcast(g.id); await finish(mailer, g.id);
+  assert.deepEqual(sent.map(s => phoneKey(s.phone)).sort(), [a1, a2, p].map(m => phoneKey(m.phone)).sort());
+  sent.length = 0;
+  assert.equal((await mailer.sendGroupTo(g.id, p.id)).success, true); assert.equal(phoneKey(sent[0].phone), phoneKey(p.phone));
+  assert.equal((await mailer.sendNew(g.id, a1.id)).success, true); assert.equal(phoneKey(sent[1].phone), phoneKey(a1.phone));
+  sent.length = 0;
+  assert.equal((await mailer.forgot(g.id, a2.phone, '8.8.8.8')).sent, true);
+  assert.ok(sent.length === 2 && sent.every(s => phoneKey(s.phone) === phoneKey(a2.phone)));
+  for (const s of sent) assert.doesNotMatch(s.text, /\[בדיקה\]|ТЕСТ|TEST/);
+  dbm.db.prepare('UPDATE groups SET test_mode = 0 WHERE id = ?').run(g.id);
+});
+
+test('automatic passwords survive a restart: a second mailer (the server after a restart) sends nothing twice; autoSendAll covers every active group', async () => {
+  const g1 = newGroup('auto1'); activate(g1); const g2 = newGroup('auto2'); const x = newAdmin(g1, 'Auto One'); const y = newAdmin(g2, 'Auto Two');
+  const first = mailerFor(g1);
+  await first.mailer.autoSendAll(); await Promise.all([...first.mailer.jobs.values()].map(j => j.promise));
+  assert.equal(sentOf(first.sent, x).length, 1);
+  assert.equal(sentOf(first.sent, y).length, 0, 'a group in setup gets nothing');
+  const restarted = mailerFor(g1);
+  await restarted.mailer.autoSendAll(); await Promise.all([...restarted.mailer.jobs.values()].map(j => j.promise));
+  assert.equal(sentOf(restarted.sent, x).length, 0, 'no repeat after a restart');
+  activate(g2);                                                          // the group is activated: its admins get theirs
+  await restarted.mailer.autoSend(g2.id); await finish(restarted.mailer, g2.id);
+  assert.equal(sentOf(restarted.sent, y).length, 1);
+  // a member who becomes an admin later gets his password once; a plain member never
+  const later = newMember(g1, 'Later Admin'); const stay = newMember(g1, 'Stays Plain');
+  assert.equal((await restarted.mailer.autoSend(g1.id)).nothing, true);
+  giveAdmin(g1, later);
+  await restarted.mailer.autoSend(g1.id); await finish(restarted.mailer, g1.id);
+  assert.equal(sentOf(restarted.sent, later).length, 1); assert.equal(sentOf(restarted.sent, stay).length, 0);
+  assert.equal((await restarted.mailer.autoSend(g1.id)).nothing, true);
+});
+
+test('a group with the migrated group password (group 1 after the deploy): its admins without a password get ONE message each at the start, the other members get nothing, a second start repeats nothing', async () => {
+  const g1 = newGroup('deployed', { language: 'ru' }); activate(g1);
+  const a = newAdmin(g1, 'Deploy Admin One'); const b = newAdmin(g1, 'Deploy Admin Two'); const plain = newMember(g1, 'Deploy Plain');
+  withGroupPassword(g1, 'Synergy4821');                       // the old ADMIN_PASSWORD, as the group password
+  const first = mailerFor(g1);
+  await first.mailer.autoSendAll(); await Promise.all([...first.mailer.jobs.values()].map(j => j.promise));
+  assert.equal(sentOf(first.sent, a).length, 1); assert.equal(sentOf(first.sent, b).length, 1); assert.equal(sentOf(first.sent, plain).length, 0);
+  const t = sentOf(first.sent, a)[0].text;
+  assert.match(t, /^Вы — админ группы .+\. Чтобы вам стали доступны изменения, выйдите из системы и войдите заново с вашим личным паролем: [A-Z]{2}\d{6}\nВход: /);
+  assert.ok(!t.includes('Synergy4821'), 'the group password is not in it');
+  const second = mailerFor(g1);                                // the server restarted
+  await second.mailer.autoSendAll(); await Promise.all([...second.mailer.jobs.values()].map(j => j.promise));
+  assert.equal(sentOf(second.sent, a).length + sentOf(second.sent, b).length, 0);
+});
+
+test('a phone put on a card with the GROUP password never receives the personal password of an admin automatically or on "forgot"', async () => {
+  const g = newGroup('taint'); activate(g); withGroupPassword(g);
+  const admin = newAdmin(g, 'Tainted Admin'); mauth.setPassword(admin.id, 'TA111111', { sent: true });
+  const clean = newAdmin(g, 'Clean Admin'); mauth.setPassword(clean.id, 'CA111111', { sent: true });
+  const { mailer, sent } = mailerFor(g);
+  // a member of the group changes the phone of the admin's card directly in the journal path (the API refuses it, this is the second line of defence)
+  const before = changes.snapshot(admin.id);
+  dbm.db.prepare('UPDATE members SET phone = ? WHERE id = ?').run(dbm.normalizePhone('0549999911'), admin.id);
+  changes.record(g.id, admin.id, before, changes.snapshot(admin.id), { kind: 'group_password', ip: '9.9.9.9' });
+  assert.equal(mailer.phoneTainted(rowOf(admin.id)), true); assert.equal(mailer.phoneTainted(rowOf(clean.id)), false);
+  assert.equal((await mailer.forgot(g.id, '0549999911', '7.7.7.7')).sent, true);
+  assert.equal(sent.length, 1, 'only the group password goes out');
+  assert.ok(!sent.some(s => /\b[A-Z]{2}\d{6}\b/.test(s.text)), 'no personal password');
+  assert.ok(rowOf(admin.id).password_next_hash === null);
+  // an admin who has no password yet and a tainted phone is skipped by the automatic send
+  dbm.db.prepare('UPDATE members SET password_hash = NULL, password_lookup = NULL, password_sent_at = NULL WHERE id = ?').run(admin.id);
+  sent.length = 0;
+  assert.equal((await mailer.autoSend(g.id)).nothing, true); assert.equal(sent.length, 0);
+  // an admin edits the phone (or reverts the change): clean again
+  const list = changes.list(g.id, admin.id); const ch = list.find(c => c.field === 'phone');
+  assert.equal(changes.revert(g.id, ch.id, { kind: 'admin', memberId: clean.id }).success, true);
+  assert.equal(mailer.phoneTainted(rowOf(admin.id)), false);
+  await mailer.autoSend(g.id); await finish(mailer, g.id);
+  assert.equal(sentOf(sent, admin).length, 1);
+});
+
 // ─── 3. Journal of the catalog ───────────────────────────────────────────────────────────────────────────
 
-test('journal: field, old and new value, when, who; revert puts the old value back; a deleted card is restored; names clash is refused', () => {
+test('journal: field, old and new value, when, who; revert puts the old value back; deleting a card and a photo are journaled but not revertible; names clash is refused', () => {
   const g = newGroup('journal');
   const adminM = newAdmin(g, 'Journal Admin');
   const gpActor = { kind: 'group_password', ip: '9.8.7.6' };
@@ -441,10 +529,11 @@ test('journal: field, old and new value, when, who; revert puts the old value ba
   assert.ok(after.some(r => r.is_revert && r.field === 'profession'));
   assert.equal(changes.revert(g.id, byField('profession').id, { kind: 'admin', memberId: adminM.id }).code, 409);   // only once
   assert.equal(changes.revert(g.id, after.find(r => r.is_revert).id, { kind: 'admin', memberId: adminM.id }).code, 409);   // a revert is not reverted
-  // the "deleted" card (active 1 -> 0) comes back; the card is never erased
+  // the "deleted" card (active 1 -> 0) is not brought back: a deleted person is created anew
   assert.equal(rowOf(m.id).active, 0);
-  assert.equal(changes.revert(g.id, byField('active').id, { kind: 'admin', memberId: adminM.id }).success, true);
-  assert.equal(rowOf(m.id).active, 1);
+  assert.equal(byField('active').revertible, false);
+  assert.equal(changes.revert(g.id, byField('active').id, { kind: 'admin', memberId: adminM.id }).code, 400);
+  assert.equal(rowOf(m.id).active, 0);
   // socials
   assert.equal(dbm.getMemberSocials(m.id).length, 1);
   assert.equal(changes.revert(g.id, byField('socials').id, { kind: 'admin', memberId: adminM.id }).success, true);
@@ -507,7 +596,7 @@ test('server: start', async () => {
   const port = 40500 + Math.floor(Math.random() * 400);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, ['server.js'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: PEPPER, GROUP_PASSWORD_KEY: KEY, ADMIN_PASSWORD: 'legacy-pw', OWNER_PASSWORD: 'owner-pw',
+    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: PEPPER, PASSWORD_AUTOSEND: '0', ADMIN_PASSWORD: 'legacy-pw', OWNER_PASSWORD: 'owner-pw',
       WAHA_URL: `http://127.0.0.1:${waha.address().port}`, MAIL_INTAKE_SECRET: '', LOGIN_GROUP_DELAY_MS: '400', PASSWORD_PAUSE_SCALE: '0', MAIL_INTAKE_TEST_PHONE: '0509999999' } });
   server.stdout.on('data', d => { serverLog += d; }); server.stderr.on('data', d => { serverLog += d; });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/api/test')).ok) return; } catch {} await wait(250); }
@@ -547,7 +636,8 @@ test('server: sign in - the group password is a member, a personal password is a
   assert.equal((await login(GA, '')).status, 401);
   assert.equal((await login(999999, 'legacy-pw')).status, 401);
   assert.equal((await j('/api/auth/login', { body: { group: 'srvb', password: gpB }, headers: { 'X-Real-IP': '8.8.8.8' } })).status, 200);
-  assert.deepEqual((await j('/api/auth/groups')).body.map(g => g.id).sort(), [GA, GB].sort());
+  const listed = (await j('/api/auth/groups')).body.map(g => g.id);
+  assert.ok(listed.includes(GA) && listed.includes(GB));
   const gs = newGroup('srv-setup'); const ms = newAdmin(gs, 'Setup Man'); mauth.setPassword(ms.id, 'SM100005', { sent: true });
   assert.equal((await login(gs.id, 'SM100005')).status, 401);
   assert.ok(!(await j('/api/auth/groups')).body.some(g => g.id === gs.id));
@@ -614,7 +704,7 @@ test('server: the group-password role reads every section of ITS group and edits
   assert.equal((await j('/api/owner/groups', { headers: mh })).status, 403);
 });
 
-test('server: journal over the API - changes by the group password carry no name and the IP; the admin sees the history, reverts, restores a deleted card', async () => {
+test('server: journal over the API - changes by the group password carry no name and the IP; the admin sees the history and reverts an edit; a deleted card is not brought back', async () => {
   const mh = H(tokMember); const ah = H(tokAdmin);
   const created = await j('/api/members', { method: 'POST', headers: { ...mh, 'X-Real-IP': '1.2.3.4' }, body: { name: 'Journal Card', phone: '0521110010' } });
   const id = created.body.id;
@@ -629,14 +719,19 @@ test('server: journal over the API - changes by the group password carry no name
   assert.equal(hist.find(r => r.field === 'created').by.kind, 'group_password');
   // the member's PUT with a copy of the card sets the same values again: no phantom changes
   assert.equal(hist.filter(r => r.field === 'phone').length, 0);
-  // revert the profession; restore the deleted card
+  // revert the profession; the deleted card stays deleted (no restore: no route, no revert, no PUT with active)
   assert.equal((await j(`/api/member-changes/${prof.id}/revert`, { method: 'POST', headers: ah })).status, 200);
   assert.equal(rowOf(id).profession, '');
   const del = hist.find(r => r.field === 'active');
-  assert.equal(rowOf(id).active, 0);
-  assert.equal((await j(`/api/member-changes/${del.id}/revert`, { method: 'POST', headers: ah })).status, 200);
-  assert.equal(rowOf(id).active, 1);
-  assert.equal((await j(`/api/member-changes/${del.id}/revert`, { method: 'POST', headers: ah })).status, 409);
+  assert.equal(rowOf(id).active, 0); assert.equal(del.revertible, false);
+  assert.equal((await j(`/api/member-changes/${del.id}/revert`, { method: 'POST', headers: ah })).status, 400);
+  assert.equal((await j(`/api/members/${id}/activate`, { method: 'PATCH', headers: ah })).status, 404);
+  assert.equal((await j(`/api/members/${id}`, { method: 'PUT', headers: ah, body: { name: 'Journal Card', phone: '0521110010', active: 1 } })).status, 200);
+  assert.equal(rowOf(id).active, 0, 'active is not editable');
+  // the person is created anew: the name of the deleted card is free again
+  const again = await j('/api/members', { method: 'POST', headers: ah, body: { name: 'Journal Card', phone: '0521110010' } });
+  assert.equal(again.status, 200); assert.notEqual(again.body.id, id); assert.equal(rowOf(again.body.id).active, 1);
+  assert.equal(rowOf(id).active, 0); assert.match(rowOf(id).name, /^Journal Card \(deleted #\d+\)$/);
   // an admin of group A has no access to the history or the changes of group B
   assert.equal((await j(`/api/members/${plainB.id}/changes`, { headers: ah })).status, 404);
   const bCard = (await j('/api/members', { method: 'POST', headers: H(tokMemberB), body: { name: 'B Card', phone: '0521110020' } })).body.id;
@@ -645,6 +740,51 @@ test('server: journal over the API - changes by the group password carry no name
   assert.equal((await j(`/api/member-changes/${bh[0].id}/revert`, { method: 'POST', headers: ah })).status, 404);
   // the owner reads and reverts for any group
   assert.equal((await j(`/api/members/${bCard}/changes`, { headers: ownerH(GB) })).status, 200);
+});
+
+test('server: the cards of ADMINS are protected from the group password: phone, deletion, positions are 403; any other card stays open', async () => {
+  const mh = H(tokMember); const ah = H(tokAdmin);
+  const phoneBefore = rowOf(adminA.id).phone;
+  // phone of an admin
+  assert.equal((await j(`/api/members/${adminA.id}`, { method: 'PUT', headers: mh, body: { name: 'Admin Head', phone: '0548887766' } })).status, 403);
+  assert.equal((await j(`/api/members/${adminA.id}/profile`, { method: 'PATCH', headers: mh, body: { phone: '0548887766' } })).status, 403);
+  assert.equal(rowOf(adminA.id).phone, phoneBefore);
+  // deletion / deactivation of an admin's card
+  assert.equal((await j(`/api/members/${adminA.id}`, { method: 'DELETE', headers: mh })).status, 403);
+  assert.equal(rowOf(adminA.id).active, 1);
+  // positions: nobody with the group password changes them
+  assert.equal((await j(`/api/members/${plainA.id}/positions`, { method: 'PUT', headers: mh, body: { positions: [] } })).status, 403);
+  assert.equal((await j(`/api/members/${adminA.id}/positions`, { method: 'PUT', headers: mh, body: { positions: [] } })).status, 403);
+  assert.equal(mauth.isAdminMember(rowOf(adminA.id)), true);
+  // the same card stays editable for everything except the phone and deletion (name, profession, the SAME phone written back)
+  assert.equal((await j(`/api/members/${adminA.id}`, { method: 'PUT', headers: mh, body: { name: 'Admin Head', phone: phoneBefore, profession: 'Chair' } })).status, 200);
+  assert.equal(rowOf(adminA.id).profession, 'Chair');
+  assert.equal((await j(`/api/members/${adminA.id}/socials`, { method: 'PUT', headers: mh, body: { socials: [] } })).status, 200);
+  // another card (a plain member): phone and deletion are open, as before
+  const victim = await j('/api/members', { method: 'POST', headers: mh, body: { name: 'Open Card', phone: '0521110031' } });
+  assert.equal((await j(`/api/members/${victim.body.id}`, { method: 'PUT', headers: mh, body: { name: 'Open Card', phone: '0521110032' } })).status, 200);
+  assert.equal((await j(`/api/members/${plainA.id}/profile`, { method: 'PATCH', headers: mh, body: { phone: '0521110033' } })).status, 200);
+  assert.equal((await j(`/api/members/${victim.body.id}`, { method: 'DELETE', headers: mh })).status, 200);
+  // the admin himself and the owner may do all of it
+  assert.equal((await j(`/api/members/${adminA.id}`, { method: 'PUT', headers: ah, body: { name: 'Admin Head', phone: '0548887766', profession: 'Chair' } })).status, 200);
+  assert.equal(rowOf(adminA.id).phone, dbm.normalizePhone('0548887766'));
+  assert.equal((await j(`/api/members/${adminA.id}`, { method: 'PUT', headers: ownerH(GA), body: { name: 'Admin Head', phone: phoneBefore, profession: 'Chair' } })).status, 200);
+  assert.equal(rowOf(adminA.id).phone, phoneBefore);
+});
+
+test('server: "forgot password" of an admin whose phone came from the group password sends no personal password', async () => {
+  const gB = groups.getGroup(GB);
+  const adm = newAdmin(gB, 'Phone Victim'); mauth.setPassword(adm.id, 'PV100007', { sent: true });
+  const before = changes.snapshot(adm.id);
+  dbm.db.prepare('UPDATE members SET phone = ? WHERE id = ?').run(dbm.normalizePhone('0541234500'), adm.id);
+  changes.record(GB, adm.id, before, changes.snapshot(adm.id), { kind: 'group_password', ip: '6.6.6.6' });
+  wahaSent.length = 0;
+  await j('/api/auth/forgot', { body: { group_id: GB, phone: '0541234500' }, headers: { 'X-Real-IP': '6.6.6.7' } });
+  await wait(1200);
+  const got = sentTo('0541234500');
+  assert.equal(got.length, 1, 'only the group password');
+  assert.ok(!/\b[A-Z]{2}\d{6}\b/.test(got[0].text));
+  assert.equal(rowOf(adm.id).password_next_hash, null);
 });
 
 test('server: an admin works in his group only; the position decides, and taking it away ends the personal session at the next request', async () => {
@@ -714,25 +854,49 @@ test('server: a new member can be sent the group password by anybody of the grou
   assert.ok(sentTo('0521110030')[0].text.includes(fresh));
 });
 
-test('server: the rollout of personal passwords is the owner\'s: admins of the group are told 403; only admins get one; the owner panel sees nobody signed in yet', async () => {
-  const ah = H(tokAdmin); const oh = ownerH(GB);
-  assert.equal((await j('/api/passwords/send', { method: 'POST', headers: ah })).status, 403);
-  const late = newAdmin(groups.getGroup(GB), 'Late Beta Admin'); wahaSent.length = 0;
-  assert.equal((await j('/api/passwords/send', { method: 'POST', headers: oh })).status, 200);
-  for (let i = 0; i < 40; i++) { const s = (await j('/api/passwords/status', { headers: oh })).body; if (s.job && s.job.state !== 'running') break; await wait(100); }
+test('server: personal passwords go out BY THEMSELVES (a new admin position, activation of a group); plain members get none; the button for one admin is for admins and the owner', async () => {
+  const gb = groups.getGroup(GB); const oh = ownerH(GB);
+  const bTok = H((await login(GB, 'BA100004')).body.token);
+  // there is no owner button for the rollout any more
+  assert.equal((await j('/api/passwords/send', { method: 'POST', headers: oh })).status, 404);
+  // a member gets an admin position -> his personal password at once
+  const late = newMember(gb, 'Late Beta Admin'); wahaSent.length = 0;
+  assert.equal((await j(`/api/members/${late.id}/positions`, { method: 'PUT', headers: bTok, body: { positions: [{ position_id: adminPos(gb).id, is_head: 0 }] } })).status, 200);
+  await wait(800);
   assert.equal(sentTo(late.phone).length, 1);
-  assert.equal(sentTo(plainB.phone).length, 0);                         // a plain member gets no personal password
-  assert.equal((await login(GB, personalIn(sentTo(late.phone)[0].text))).body.role, 'admin');
-  assert.ok(!serverLog.includes(personalIn(sentTo(late.phone)[0].text)));
-  // a new personal password for one admin: owner only
-  assert.equal((await j(`/api/members/${late.id}/password/send`, { method: 'POST', headers: H((await login(GB, 'BA100004')).body.token) })).status, 403);
+  assert.match(sentTo(late.phone)[0].text, /Вы — админ группы|אתה מנהל הקבוצה/);
+  const pw1 = personalIn(sentTo(late.phone)[0].text);
+  assert.equal((await login(GB, pw1)).body.role, 'admin');
+  assert.ok(!serverLog.includes(pw1));
+  // a position without admin rights, and the same call again: nothing more is sent
+  const n = wahaSent.length;
+  assert.equal((await j(`/api/members/${plainB.id}/positions`, { method: 'PUT', headers: bTok, body: { positions: [{ position_id: plainPos(gb).id, is_head: 0 }] } })).status, 200);
+  assert.equal((await j(`/api/members/${late.id}/positions`, { method: 'PUT', headers: bTok, body: { positions: [{ position_id: adminPos(gb).id, is_head: 0 }] } })).status, 200);
+  await wait(500);
+  assert.equal(wahaSent.length, n); assert.equal(sentTo(plainB.phone).filter(x => /\b[A-Z]{2}\d{6}\b/.test(x.text)).length, 0);
+  // the button for ONE admin: an admin of the group and the owner; never for a plain member or a card of another group
+  assert.equal((await j(`/api/members/${late.id}/password/send`, { method: 'POST', headers: H(tokAdmin) })).status, 404);   // admin of group A, card of group B
+  assert.equal((await j(`/api/members/${late.id}/password/send`, { method: 'POST', headers: bTok })).status, 200);
   assert.equal((await j(`/api/members/${late.id}/password/send`, { method: 'POST', headers: oh })).status, 200);
   assert.equal((await j(`/api/members/${plainB.id}/password/send`, { method: 'POST', headers: oh })).status, 400);
-  // the owner panel's numbers: group B admins who signed in vs not
-  const s = (await j('/api/passwords/status', { headers: oh })).body;
-  assert.equal(s.admins, 2); assert.ok(s.logged_in >= 1);
-  const sA = (await j('/api/passwords/status', { headers: ownerH(GA) })).body;
-  assert.equal(sA.group_password.set, true);
+  assert.equal((await j(`/api/members/${late.id}/password/send`, { method: 'POST', headers: H(tokMemberB) })).status, 403);
+  // the owner panel's numbers: who has a password, who signed in
+  const sB = (await j('/api/passwords/status', { headers: oh })).body;
+  assert.ok(sB.admins >= 2 && sB.logged_in >= 1);
+  assert.equal((await j('/api/passwords/status', { headers: ownerH(GA) })).body.group_password.set, true);
+  // activation of a new group: its admins get their personal passwords, nobody else
+  const ga = newGroup('srv-act'); wahaSessions[ga.waha_session] = 'WORKING';
+  const head = newMember(ga, 'Act Hospitality'); const boss = newAdmin(ga, 'Act Admin'); const plain = newMember(ga, 'Act Plain');
+  const hosp = dbm.db.prepare('SELECT id FROM positions WHERE group_id = ? AND notify_unconfirmed = 1').get(ga.id);
+  groups.setMemberPositions(head.id, [{ position_id: hosp.id, is_head: 1 }]);
+  groups.updateGroup(ga.id, { meeting_weekday: 2, meeting_time: '07:00', mail_names: 'Act Person' });
+  wahaSent.length = 0;
+  assert.equal(groups.getGroup(ga.id).status, 'setup'); await wait(300); assert.equal(wahaSent.length, 0, 'nothing while the group is in setup');
+  const act = await j(`/api/owner/groups/${ga.id}/status`, { method: 'POST', headers: ownerH(), body: { status: 'active' } });
+  assert.equal(act.status, 200, JSON.stringify(act.body));
+  await wait(800);
+  assert.equal(sentTo(boss.phone).length, 1); assert.equal(sentTo(plain.phone).length, 0); assert.equal(sentTo(head.phone).length, 0);
+  assert.equal((await login(ga.id, personalIn(sentTo(boss.phone)[0].text))).body.role, 'admin');
   // the owner sets up a group password for a group that has none
   const bare = newGroup('srv-bare'); dbm.db.prepare("UPDATE groups SET status = 'active' WHERE id = ?").run(bare.id);
   assert.equal((await j('/api/group-password', { headers: ownerH(bare.id) })).body.set, false);

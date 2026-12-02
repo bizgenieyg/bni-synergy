@@ -19,10 +19,10 @@ All sends go through `services/messages.js` (`render`); the texts of a group are
 | `voting_v1`…`voting_v7` | guests | button "send voting" (`/api/send-voting`), a random variant per guest (anti-spam) | server.js `VOTING_VARIANTS` | guest first name, voting link, group |
 | `contacts_v1`…`contacts_v5` | guests | button "send contacts" (`/api/send-contacts`), a random variant | server.js `CONTACTS_VARIANTS` | guest first name, contacts text, group |
 | `birthday` | member | every day (schedule `birthdays`) and button "congratulate" | server.js (two copies of the same text: cron and `/api/members/:id/wish-birthday`) | member first name, group |
-| `password_new` | admin | the owner issues personal passwords to admins; "send a new personal password" (18) | `messageDefaults.js` | member name, group, login link, password |
+| `password_new` | admin | button "send a new personal password" of one admin (18) | `messageDefaults.js` | member name, group, login link, password |
 | `password_forgot` | admin | "Forgot password?" of an admin: a NEW personal password (18) | same | same |
 | `password_group` | member | "send the group password" to all or to one member; "Forgot password?" of a member (18) | same | same |
-| `password_group_admin` | admin | the same, to an admin: says that admin rights need the personal password (18) | same | same |
+| `password_admin_welcome` | admin | AUTOMATIC: first personal password of an admin (group activated, deploy, new admin position) (18-fix) | same | same |
 | `password_group_changed` | member | after the group password was changed (18) | same | same |
 
 Not message templates (service labels, kept in code on purpose): the marker `🧪 ТЕСТ` / `[ТЕСТ] Сообщение для: …` that opens messages of a group in

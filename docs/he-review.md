@@ -3,7 +3,7 @@
 Everything below is shown to Hebrew-speaking groups. Please check wording, gender forms and tone; send corrections back
 and they go into the message templates (`services/messageDefaults.js`, `TEMPLATES.he`) and `public/login.html` (login pages).
 
-## WhatsApp messages with passwords (templates `password_new`, `password_forgot`, `password_group`, `password_group_admin`, `password_group_changed`, see below)
+## WhatsApp messages with passwords (templates `password_new`, `password_forgot`, `password_group`, `password_admin_welcome`, `password_group_changed`, see below)
 
 ```
 שלום {שם},
@@ -311,20 +311,11 @@ The Russian texts of group 1 are the old texts of the code, unchanged.
 אל תעביר את הסיסמה מחוץ לקבוצה.
 ```
 
-## `password_group_admin` — Group password (to an admin)
+## `password_admin_welcome` — Personal password to a new admin (automatic)
 
 ```
-שלום {member_name},
-
-זו מערכת הקבוצה שלך {group_name} (BNI). סיסמת הקבוצה אחת לכל החברים: איתה אפשר לראות את כל החלקים ולערוך את מדריך החברים.
-
-סיסמת הקבוצה: {password}
-קבוצה בכניסה: {group_name}
+אתה מנהל הקבוצה {group_name}. כדי שיתאפשרו לך שינויים, התנתק מהמערכת והיכנס מחדש עם הסיסמה האישית שלך: {password}
 כניסה: {login_link}
-
-חשוב: סיסמת הקבוצה נותנת הרשאות של חבר בלבד. להרשאות מנהל היכנס עם הסיסמה האישית שלך.
-
-אל תעביר את הסיסמה מחוץ לקבוצה.
 ```
 
 ## `password_group_changed` — Group password changed
@@ -437,6 +428,6 @@ The Russian texts of group 1 are the old texts of the code, unchanged.
 ## Task 18 screens (login by the group password, group password panel, history of a card)
 
 Hebrew strings added in `src/i18n.ts` under `members.*` (all need the owner's review): `pwAdminsSummary`, `pwNoAdminSignedIn`, `gpTitle`, `gpHint`, `gpShow`,
-`gpHide`, `gpNone`, `gpInit`, `gpSendAll`, `gpChange`, `gpChangeConfirm`, `gpSendAllConfirm`, `gpSummary`, `gpLogins`, `gpSendOne`, `gpSentTo`, `gpTooSoon`,
+`gpHide`, `gpNone`, `gpInit`, `gpSendAll`, `gpChange`, `gpChangeConfirm`, `gpSendAllConfirm`, `gpSummary`, `gpLogins`, `gpSendOne`, `gpSentTo`, `gpTooSoon`, `pwSendOne`, `pwSendOneConfirm`, `pwSentOne`,
 `gpAdded`, `historyTitle`, `historyEmpty`, `revert`, `reverted`, `revertDone`, `byGroupPassword`, `byOwner`, `created`, `fieldNames.*`, and the titles of the
-three new messages in `msg.title.*` / `msg.when.*`. The banner `ui.legacyAdminBanner` was removed.
+four new messages (`password_group`, `password_group_changed`, `password_admin_welcome`) in `msg.title.*` / `msg.when.*`. The banner `ui.legacyAdminBanner` was removed.

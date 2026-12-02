@@ -11,9 +11,8 @@
 
 const pw = require('./passwords');
 
-function createMemberAuth(dbm, pepper, { groupKey, now = () => new Date().toISOString() } = {}) {
+function createMemberAuth(dbm, pepper, { now = () => new Date().toISOString() } = {}) {
   if (!pepper) throw new Error('PASSWORD_PEPPER is required');
-  if (!groupKey) throw new Error('GROUP_PASSWORD_KEY is required');
   const db = dbm.db;
 
   const getMember = id => db.prepare('SELECT * FROM members WHERE id = ?').get(id) || null;
@@ -50,11 +49,11 @@ function createMemberAuth(dbm, pepper, { groupKey, now = () => new Date().toISOS
       throw new Error('the group password must differ from the personal passwords of its admins');
     }
     db.prepare('UPDATE groups SET group_password_lookup = ?, group_password_enc = ?, group_password_set_at = ?, group_password_version = group_password_version + 1 WHERE id = ?')
-      .run(l, pw.encryptSecret(groupKey, String(password).trim()), now(), groupId);
+      .run(l, pw.encryptSecret(pepper, String(password).trim()), now(), groupId);
     return true;
   }
   // The readable group password (only for sending it and for the admin's "Show" button)
-  const revealGroupPassword = groupId => { const g = getGroup(groupId); return g && g.group_password_enc ? pw.decryptSecret(groupKey, g.group_password_enc) : null; };
+  const revealGroupPassword = groupId => { const g = getGroup(groupId); return g && g.group_password_enc ? pw.decryptSecret(pepper, g.group_password_enc) : null; };
   const groupVersion = groupId => { const g = getGroup(groupId); return g ? g.group_password_version : 0; };
 
   // ─── Personal passwords of admins ───────────────────────────────────────────────────────────────────

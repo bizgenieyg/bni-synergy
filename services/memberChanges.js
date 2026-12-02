@@ -2,8 +2,10 @@
 
 // Journal of the changes of members' cards (task 18): what changed (field, old and new value), when, and by whom:
 // an admin (his member id), a person who signed in with the group password (no name: "group password" + IP) or the owner.
-// An admin sees the history of a card and can revert any single change. Nothing is erased physically: a card "deleted" by
-// a member is only deactivated (active = 0) and an admin brings it back.
+// An admin sees the history of a card and can revert any single EDIT of a field (name, profession, phone, birthday, socials).
+// Deleting a card (active = 0) and replacing a photo (the old file is deleted) are journaled but cannot be reverted: a deleted
+// person is created anew.
+const NOT_REVERTIBLE = ['created', 'active', 'photo'];
 
 const FIELDS = ['name', 'name_he', 'profession', 'profession_he', 'phone', 'birthday', 'active', 'photo'];
 
@@ -52,7 +54,7 @@ function createMemberChanges(dbm, { now = () => new Date().toISOString() } = {})
     return db.prepare('SELECT * FROM member_changes WHERE group_id = ? AND member_id = ? ORDER BY id DESC LIMIT ?').all(groupId, memberId, limit)
       .map(r => ({ id: r.id, member_id: r.member_id, field: r.field, old_value: r.old_value, new_value: r.new_value, at: r.at,
         by: labelBy(r), reverted: !!r.reverted_at, is_revert: !!r.reverts_id,
-        revertible: !r.reverted_at && !r.reverts_id && r.field !== 'created' }));
+        revertible: !r.reverted_at && !r.reverts_id && !NOT_REVERTIBLE.includes(r.field) }));
   }
 
   // Puts the old value back (an admin). The revert is a change of its own, with a link to the original.
@@ -61,13 +63,12 @@ function createMemberChanges(dbm, { now = () => new Date().toISOString() } = {})
     if (!ch) return { error: 'change not found', code: 404 };
     if (ch.reverted_at) return { error: 'already reverted', code: 409 };
     if (ch.reverts_id) return { error: 'a revert cannot be reverted', code: 409 };
-    if (ch.field === 'created') return { error: 'a created card is removed by deactivating it', code: 400 };
+    if (NOT_REVERTIBLE.includes(ch.field)) return { error: 'this change cannot be reverted', code: 400 };
     const m = dbm.getMemberById(ch.member_id);
     if (!m || m.group_id !== groupId) return { error: 'member not found', code: 404 };
     const before = snapshot(m.id);
     try {
       if (ch.field === 'socials') dbm.setMemberSocials(m.id, JSON.parse(ch.old_value || '[]'));
-      else if (ch.field === 'active') dbm.setMemberActive(m.id, Number(ch.old_value) ? 1 : 0);
       else if (FIELDS.includes(ch.field)) db.prepare(`UPDATE members SET ${ch.field} = ? WHERE id = ?`).run(ch.field === 'phone' ? dbm.normalizePhone(ch.old_value) || ch.old_value : ch.old_value, m.id);
       else return { error: 'unknown field', code: 400 };
     } catch (e) {

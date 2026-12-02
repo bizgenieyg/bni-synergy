@@ -199,7 +199,7 @@ test('server.js: no fallback password, guard registered before other /api routes
   assert.ok(guardAt > 0);
   const firstRoute = serverSrc.search(/app\.(get|post|put|patch|delete)\(\s*'\/api\/(?!owner\/login|auth\/)/);
   assert.ok(guardAt < firstRoute, 'guard must come before the first /api route');
-  // fail closed: no GROUP_PASSWORD_KEY and no PASSWORD_PEPPER = no start; ADMIN_PASSWORD gives no rights and is not needed
-  assert.match(serverSrc, /if \(!process\.env\.GROUP_PASSWORD_KEY\) \{[\s\S]*process\.exit\(1\)/);
+  // fail closed: no PASSWORD_PEPPER = no start; ADMIN_PASSWORD gives no rights and is not needed
+  assert.equal(serverSrc.includes('GROUP_PASSWORD_KEY'), false);   // one secret only: PASSWORD_PEPPER
   assert.match(serverSrc, /if \(!process\.env\.PASSWORD_PEPPER\) \{[\s\S]*process\.exit\(1\)/);
 });

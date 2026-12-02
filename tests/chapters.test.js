@@ -203,7 +203,7 @@ test('server: start; a group admin and a member have personal sessions', async (
   await new Promise(r => waha.listen(0, '127.0.0.1', r));
   const port = 41200 + Math.floor(Math.random() * 400); base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, ['server.js'], { cwd: ROOT, stdio: 'ignore',
-    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', GROUP_PASSWORD_KEY: 'test-group-key', ADMIN_PASSWORD: 'legacy-pw', OWNER_PASSWORD: 'owner-pw', WAHA_URL: `http://127.0.0.1:${waha.address().port}`, MAIL_INTAKE_SECRET: '' } });
+    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', PASSWORD_AUTOSEND: '0', ADMIN_PASSWORD: 'legacy-pw', OWNER_PASSWORD: 'owner-pw', WAHA_URL: `http://127.0.0.1:${waha.address().port}`, MAIL_INTAKE_SECRET: '' } });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/api/test')).ok) break; } catch {} await wait(250); }
   const login = pw => j('/api/auth/login', { body: { group_id: g1, password: pw }, headers: { 'X-Real-IP': `7.7.7.${Math.floor(Math.random() * 250)}` } });
   tokAdmin = (await login('AS100001')).body.token; tokMember = (await login('legacy-pw')).body.token;

@@ -61,8 +61,16 @@ function generateUnique(member, exists, { random = randomPassword, maxTries = 20
   throw new Error('could not generate a unique password');
 }
 
+// One secret (PASSWORD_PEPPER) feeds every key; HKDF-SHA256 with a distinct `info` gives each purpose its own key
+const keyCache = new Map();
+function deriveKey(pepper, info) {
+  const k = info + '\0' + pepper;
+  let v = keyCache.get(k);
+  if (!v) { v = Buffer.from(crypto.hkdfSync('sha256', String(pepper), Buffer.alloc(0), info, 32)); keyCache.set(k, v); }
+  return v;
+}
 const lookupOf = (pepper, groupId, password) =>
-  crypto.createHmac('sha256', pepper).update(`${groupId}:${normalize(password)}`).digest('hex');
+  crypto.createHmac('sha256', deriveKey(pepper, 'password-lookup')).update(`${groupId}:${normalize(password)}`).digest('hex');
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16);
@@ -132,8 +140,8 @@ function verifyGroupSession(pepper, token, { now = Date.now } = {}) {
   return { groupId: p.g, version: p.v };
 }
 
-// AES-256-GCM for the group password (it must be readable again: it is sent to members). Key: GROUP_PASSWORD_KEY.
-const aesKey = secret => crypto.createHash('sha256').update('bni-group-password-v1:' + secret).digest();
+// AES-256-GCM for the group password (it must be readable again: it is sent to members). Key: HKDF of PASSWORD_PEPPER, info "group-password-enc".
+const aesKey = pepper => deriveKey(pepper, 'group-password-enc');
 function encryptSecret(secret, plain) {
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', aesKey(secret), iv);
@@ -151,7 +159,7 @@ function decryptSecret(secret, stored) {
 }
 
 module.exports = {
-  groupNameOf, randomGroupPassword, generateGroupPassword, signGroupSession, verifyGroupSession, encryptSecret, decryptSecret,
+  deriveKey, groupNameOf, randomGroupPassword, generateGroupPassword, signGroupSession, verifyGroupSession, encryptSecret, decryptSecret,
   initialsOf, FORMAT, normalize, randomPassword, generateUnique, lookupOf, hashPassword, verifyPassword,
   signSession, verifySession, SESSION_DAYS,
 };
