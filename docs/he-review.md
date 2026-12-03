@@ -431,3 +431,12 @@ Hebrew strings added in `src/i18n.ts` under `members.*` (all need the owner's re
 `gpHide`, `gpNone`, `gpInit`, `gpSendAll`, `gpChange`, `gpChangeConfirm`, `gpSendAllConfirm`, `gpSummary`, `gpLogins`, `gpSendOne`, `gpSentTo`, `gpTooSoon`, `pwSendOne`, `pwSendOneConfirm`, `pwSentOne`,
 `gpAdded`, `historyTitle`, `historyEmpty`, `revert`, `reverted`, `revertDone`, `byGroupPassword`, `byOwner`, `created`, `fieldNames.*`, and the titles of the
 four new messages (`password_group`, `password_group_changed`, `password_admin_welcome`) in `msg.title.*` / `msg.when.*`. The banner `ui.legacyAdminBanner` was removed.
+
+## Свои сообщения гостям (вкладка «Сообщения») — тексты интерфейса на иврите
+msg.custom: ההודעות שלי לאורחים
+msg.customAdd: הוספת הודעה
+msg.customHint: לאורחי הפגישה הקרובה שאישרו קבלת הודעות. נשלחת כל שבוע, פעם אחת לכל פגישה.
+msg.customText: טקסט ההודעה
+msg.customEmpty: עדיין אין הודעות משלכם.
+msg.customDelete: מחיקה
+msg.customDeleteConfirm: למחוק את ההודעה? היא לא תישלח יותר.

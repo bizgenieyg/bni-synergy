@@ -81,7 +81,7 @@ function describe(date, group, language) {
 // Checks a rule before saving. -> null | { code, message }
 const GUEST_FROM = 8 * 60; const GUEST_TO = 21 * 60;
 function validateRule(jobKey, rule, group) {
-  const def = defaults.SCHEDULE[jobKey];
+  const def = jobKey === 'custom' ? { kind: 'weekly', guest: true } : defaults.SCHEDULE[jobKey];   // 'custom': the group's own message to guests
   if (!def) return { code: 'unknown_job', message: `unknown mailing: ${jobKey}` };
   const kinds = def.kind === 'daily' ? ['daily'] : ['before', 'after'];
   if (!kinds.includes(rule.kind)) return { code: 'bad_kind', message: `kind must be ${kinds.join(' or ')}` };

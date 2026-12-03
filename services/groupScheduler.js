@@ -7,12 +7,12 @@
 
 const sched = require('./messageSchedule');
 
-function createGroupScheduler({ listGroups, getRules, jobs, store, now = () => new Date(), log = console.log, logError = console.error, windowMs = 5 * 60_000 }) {
+function createGroupScheduler({ listGroups, getRules, jobs, resolveJob = () => null, store, now = () => new Date(), log = console.log, logError = console.error, windowMs = 5 * 60_000 }) {
   const skipLogged = new Set();
 
   async function runOne(group, jobKey, meetingDate) {
     try {
-      const res = await jobs[jobKey](group, { meetingDate });
+      const res = await (jobs[jobKey] || resolveJob(jobKey))(group, { meetingDate });
       store.finish(group.id, jobKey, meetingDate, typeof res === 'string' ? `ok: ${res}` : 'ok');
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
@@ -36,7 +36,7 @@ function createGroupScheduler({ listGroups, getRules, jobs, store, now = () => n
       let rules;
       try { rules = getRules(group.id); } catch (err) { logError(`[Cron] group ${group.id}: cannot read the schedule: ${err.message}`); continue; }
       for (const rule of rules) {
-        if (!rule.enabled || !jobs[rule.job_key]) continue;
+        if (!rule.enabled || !(jobs[rule.job_key] || resolveJob(rule.job_key))) continue;
         let meetingDate;
         try { meetingDate = sched.dueNow(rule, group, t, windowMs); } catch (err) { logError(`[Cron] group ${group.id}: bad schedule rule ${rule.job_key}: ${err.message}`); continue; }
         if (!meetingDate) continue;

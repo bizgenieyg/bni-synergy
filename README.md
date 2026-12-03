@@ -235,6 +235,15 @@ strip non-digits → if starts with 0, replace with 972 → append @c.us
 - Tokens: a group session (admin or group password) is bound on the server to ITS group: group routes always work on that group; `X-Group-Id` / `?group_id=` / `?group=` naming another group is 403; `/api/owner/*` is 403. The owner token works on `/api/owner/*` and on group admin routes of any group, but those need an explicit `X-Group-Id` (400 without it). The admin page never names a group.
 - Review queue: a group admin sees only letters of its group; letters whose group could not be determined (`group_not_found`, `group_ambiguous`) and all other groups' letters only the owner.
 
+## Own messages to guests
+
+Tab "Сообщения" > "Свои сообщения гостям": an admin of the group (or the owner) writes a message of their own; a person with the group password
+only reads. It goes to the guests of that meeting who consented (never imported history), every week, at a time relative to the meeting
+("N days before at HH:MM" or "N minutes after the start"), only 08:00-21:00, only while the group is `active`, once per meeting (`job_runs`,
+key `custom:<id>`; changing the time after a send does not send again for the same meeting). WhatsApp not `WORKING`: nothing is sent, the error
+is shown as the last run, no retry. A new message is off until it is switched on. Delete keeps the row (`deleted_at`) for the journal.
+Code: `services/customMessages.js`, routes `/api/custom-messages`.
+
 ## Login, group password and admin passwords (task 18)
 
 Everybody signs in on `/login`: a **group** (only `active` ones) and a **password**. No login name, no phone. The page language is the group's

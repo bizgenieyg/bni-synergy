@@ -889,6 +889,27 @@ test('server: personal passwords go out once, by events (a new admin position, a
   assert.equal((await j('/api/group-password/init', { method: 'POST', headers: ownerH(bare.id) })).status, 409);
 });
 
+test('server: own messages to guests - admins and the owner write them, the group password only reads; another group is out of reach', async () => {
+  const body = { title: 'Own', body: 'Hi {guest_first_name}', kind: 'before', days_before: 1, time: '12:00' };
+  const bTok = H((await login(GB, 'BA100004')).body.token);
+  assert.equal((await j('/api/custom-messages', { method: 'POST', headers: H(tokMemberB), body })).status, 403);
+  const made = await j('/api/custom-messages', { method: 'POST', headers: bTok, body });
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const id = made.body.id;
+  const seen = await j('/api/custom-messages', { headers: H(tokMemberB) });
+  assert.equal(seen.status, 200); assert.equal(seen.body.messages.length, 1); assert.equal(seen.body.messages[0].enabled, false);
+  assert.equal((await j(`/api/custom-messages/${id}`, { method: 'PUT', headers: H(tokMemberB), body: { enabled: true } })).status, 403);
+  assert.equal((await j(`/api/custom-messages/${id}`, { method: 'DELETE', headers: H(tokMemberB) })).status, 403);
+  assert.equal((await j(`/api/custom-messages/${id}`, { method: 'PUT', headers: H(tokAdmin), body: { enabled: true } })).status, 404);   // admin of group A
+  assert.equal((await j('/api/custom-messages')).status, 401);
+  const on = await j(`/api/custom-messages/${id}`, { method: 'PUT', headers: ownerH(GB), body: { enabled: true } });
+  assert.equal(on.status, 200, JSON.stringify(on.body));
+  assert.equal((await j('/api/custom-messages/preview', { method: 'POST', headers: bTok, body: { body: 'x {nope}' } })).status, 400);
+  assert.match((await j('/api/custom-messages/preview', { method: 'POST', headers: bTok, body: { body: 'Hi {group_name}' } })).body.text, /^Hi /);
+  assert.equal((await j(`/api/custom-messages/${id}`, { method: 'DELETE', headers: bTok })).status, 200);
+  assert.equal((await j('/api/custom-messages', { headers: bTok })).body.messages.length, 0);
+});
+
 test('server: profile.html hole is closed - card changes need a session; reads stay public', async () => {
   const id = plainA.id; const before = rowOf(id).profession;
   const w = [['PATCH', `/api/members/${id}/profile`, { profession: 'Hacked' }], ['PUT', `/api/members/${id}/socials`, { socials: [{ platform: 'site', url: 'https://evil.test' }] }]];

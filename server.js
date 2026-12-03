@@ -916,12 +916,12 @@ app.post('/api/messages/:key/preview', (req, res) => {
 });
 // "Send a test to myself": the text of the editor (or the saved one) goes to the phone of the signed-in admin through the group's
 // WhatsApp session, with the marker TEST in front. The owner (no member card) uses MAIL_INTAKE_TEST_PHONE.
-app.post('/api/messages/:key/test', async (req, res) => {
+async function sendTestToSelf(req, res, build) {
   const gid = req.groupId;
   const mid = staffMemberId(req);
   const phone = mid ? (mauth.getMember(mid) || {}).phone : (process.env.MAIL_INTAKE_TEST_PHONE || '');
   if (!phone) return res.status(400).json({ error: 'no phone to send the test to' });
-  const out = messages.testText(gid, req.params.key, (req.body || {}).body);
+  const out = build(gid);
   if (out.error) return problem(res, out);
   const wa = whatsapp.forSession((groups.getGroup(gid) || {}).waha_session);
   let st; try { st = await wa.getSessionStatus(); } catch { st = 'UNAVAILABLE'; }
@@ -929,6 +929,47 @@ app.post('/api/messages/:key/test', async (req, res) => {
   const testText = out.text;
   try { await wa.sendMessage(phone, testText); } catch (err) { return res.status(502).json({ error: `send failed: ${String(err.message).slice(0, 120)}` }); }
   res.json({ success: true });
+}
+app.post('/api/messages/:key/test', (req, res) => sendTestToSelf(req, res, gid => messages.testText(gid, req.params.key, (req.body || {}).body)));
+
+// ─── The group's own messages to guests (services/customMessages.js). Same rights as above: admins and the owner write. ───
+const customMessages = require('./services/customMessages').createCustomMessages({ db: db.db, groups });
+const customView = (gid, m) => {
+  const g = groups.getGroup(gid);
+  const nf = m.enabled ? msgSched.nextFire(m, g, new Date()) : null;
+  const last = scheduleStore.runs(gid, 200).find(r => r.job_key === `custom:${m.id}`);
+  return { id: m.id, title: m.title, body: m.body, enabled: !!m.enabled, kind: m.kind, days_before: m.days_before, time: m.time, after_minutes: m.after_minutes,
+    next: nf ? { at: nf.at.toISOString(), text: msgSched.describe(nf.at, g, g.default_language), meeting_date: nf.meetingDate } : null,
+    last_run: last ? { meeting_date: last.meeting_date, started_at: last.started_at, result: last.result } : null };
+};
+app.get('/api/custom-messages', (req, res) => {
+  res.json({ vars: messageDefaults.CUSTOM.vars, messages: customMessages.list(req.groupId).map(m => customView(req.groupId, m)) });
+});
+app.post('/api/custom-messages', (req, res) => {
+  const out = customMessages.create(req.groupId, req.body, staffMemberId(req));
+  if (out.error) return problem(res, out);
+  res.json(out);
+});
+app.post('/api/custom-messages/preview', (req, res) => {
+  const out = messages.customPreview(req.groupId, String((req.body || {}).body ?? ''));
+  if (out.error) return problem(res, out);
+  res.json(out);
+});
+app.post('/api/custom-messages/test', (req, res) => sendTestToSelf(req, res, gid => {
+  const out = messages.customPreview(gid, String((req.body || {}).body ?? ''));
+  if (out.error) return out;
+  const g = groups.getGroup(gid);
+  return { text: `${messageDefaults.systemFor(g.default_language).test}\n\n${out.text}` };
+}));
+app.put('/api/custom-messages/:id', (req, res) => {
+  const out = customMessages.update(req.groupId, Number(req.params.id), req.body, staffMemberId(req));
+  if (out.error) return problem(res, out);
+  res.json(out);
+});
+app.delete('/api/custom-messages/:id', (req, res) => {
+  const out = customMessages.remove(req.groupId, Number(req.params.id), staffMemberId(req));
+  if (out.error) return problem(res, out);
+  res.json(out);
 });
 
 const scheduleView = gid => {
@@ -1602,7 +1643,11 @@ function zonedToday(tz) { const { y, m, d } = groupsService.zonedParts(new Date(
 
 const scheduler = require('./services/groupScheduler').createGroupScheduler({
   listGroups: () => groups.listGroups(),
-  getRules: gid => { messages.seed(gid); return scheduleStore.rows(gid); },       // the schedule of the group (tab "Сообщения" > "Расписание")
+  getRules: gid => { messages.seed(gid); return [...scheduleStore.rows(gid), ...customMessages.rules(gid)]; },   // the schedule of the group (tab "Сообщения") + its own messages
+  resolveJob: key => {
+    const id = require('./services/customMessages').idOfJob(key);
+    return id === null ? null : (g, { meetingDate }) => customMessages.run(g, id, meetingDate, { whatsapp: waFor(g.id), messages });
+  },
   store: scheduleStore,                                                            // journal job_runs: one run per job and meeting
   jobs: {
     'confirmation-wave-1': g => wavesFor(g.id).runConfirmationWave(1),

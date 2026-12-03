@@ -4102,6 +4102,139 @@ function ScheduleRow({ job, groupGuest, onSaved }: { job: SchedJob; groupGuest: 
   )
 }
 
+interface CustomMsg { id: number; title: string; body: string; enabled: boolean; kind: 'before' | 'after'; days_before: number | null; time: string | null; after_minutes: number | null
+  next: { text: string } | null; last_run: { meeting_date: string; result: string } | null }
+type CustomDraft = Omit<CustomMsg, 'id' | 'next' | 'last_run'> & { id: number | null }
+
+function CustomMessageEditor({ draft, vars, onClose, onSaved }: { draft: CustomDraft; vars: string[]; onClose: () => void; onSaved: () => void }) {
+  const { t } = useTranslation()
+  const ro = useRO()
+  const [f, setF] = useState(draft)
+  const [preview, setPreview] = useState('')
+  const [err, setErr] = useState(''); const [ok, setOk] = useState('')
+  const [busy, setBusy] = useState(false)
+  const ta = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (ro || !f.body.trim()) { setPreview(''); return }
+    const id = setTimeout(async () => {
+      const r = await api('/api/custom-messages/preview', { method: 'POST', body: JSON.stringify({ body: f.body }) })
+      const x = await r.json().catch(() => ({}))
+      if (r.ok) { setPreview(x.text); setErr('') } else setErr(x.error || '')
+    }, 350)
+    return () => clearTimeout(id)
+  }, [f.body, ro])
+  const insert = (v: string) => {
+    const el = ta.current; const tok = `{${v}}`
+    const a = el ? el.selectionStart : f.body.length, z = el ? el.selectionEnd : f.body.length
+    setF({ ...f, body: f.body.slice(0, a) + tok + f.body.slice(z) })
+    setTimeout(() => { if (el) { el.focus(); el.selectionStart = el.selectionEnd = a + tok.length } }, 0)
+  }
+  const send = async (path: string, method: string, body?: unknown) => {
+    setBusy(true); setErr(''); setOk('')
+    const r = await api(path, { method, body: body === undefined ? undefined : JSON.stringify(body) })
+    const x = await r.json().catch(() => ({}))
+    setBusy(false)
+    if (r.ok) return true
+    setErr(x.error === 'whatsapp_not_working' ? t('members.pwNoWhatsapp', { status: x.status || '' }) : (x.error || `HTTP ${r.status}`))
+    return false
+  }
+  const save = async () => {
+    if (await send(f.id ? `/api/custom-messages/${f.id}` : '/api/custom-messages', f.id ? 'PUT' : 'POST', f)) { onSaved(); onClose() }
+  }
+  const remove = async () => {
+    if (!f.id || !window.confirm(t('msg.customDeleteConfirm'))) return
+    if (await send(`/api/custom-messages/${f.id}`, 'DELETE')) { onSaved(); onClose() }
+  }
+  const test = async () => { if (await send('/api/custom-messages/test', 'POST', { body: f.body })) setOk(t('msg.testSent')) }
+  const btn = 'px-4 py-2 rounded-xl text-sm font-medium disabled:opacity-50'
+  const input = 'border border-gray-200 rounded-lg px-2 py-1 text-sm focus:outline-none focus:border-red-400'
+  return (
+    <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-3" onClick={onClose}>
+      <div className="bg-white rounded-2xl p-5 w-full max-w-3xl max-h-[92vh] overflow-y-auto space-y-3" onClick={e => e.stopPropagation()}>
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-bold text-gray-900">{f.id ? f.title || draft.title : t('msg.customAdd')}</h2>
+            <p className="text-xs text-gray-500">{t('msg.customHint')}</p>
+          </div>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
+        </div>
+        <input value={f.title} readOnly={ro} maxLength={80} onChange={e => setF({ ...f, title: e.target.value })} placeholder={t('msg.colName')} dir="auto"
+          className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-red-400" />
+        <textarea ref={ta} value={f.body} readOnly={ro} rows={10} maxLength={4000} dir="auto" onChange={e => setF({ ...f, body: e.target.value })} placeholder={t('msg.customText')}
+          className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:border-red-400" />
+        {!ro && <div>
+          <p className="text-xs font-medium text-gray-500 mb-1">{t('msg.placeholders')}</p>
+          <div className="flex flex-wrap gap-1.5" dir="ltr">
+            {vars.map(v => <button key={v} onClick={() => insert(v)} className="px-2 py-0.5 rounded-lg text-xs font-mono bg-gray-100 hover:bg-gray-200 text-gray-700">{`{${v}}`}</button>)}
+          </div>
+        </div>}
+        <fieldset disabled={ro} className="flex items-center gap-2 flex-wrap text-sm text-gray-700 border-0 p-0 m-0 min-w-0">
+          <select value={f.kind} onChange={e => setF({ ...f, kind: e.target.value as 'before' | 'after', days_before: f.days_before ?? 1, time: f.time ?? '10:00', after_minutes: f.after_minutes ?? 120 })} className={input}>
+            <option value="before">{t('msg.kindBefore')}</option><option value="after">{t('msg.kindAfter')}</option>
+          </select>
+          {f.kind === 'before' && <>
+            <input type="number" min={0} max={6} value={f.days_before ?? 0} onChange={e => setF({ ...f, days_before: Number(e.target.value) })} className={cn(input, 'w-16')} />
+            <span>{t('msg.daysBefore')}</span><span>{t('msg.atTime')}</span>
+            <input type="time" value={f.time ?? '10:00'} onChange={e => setF({ ...f, time: e.target.value })} className={input} dir="ltr" />
+          </>}
+          {f.kind === 'after' && <>
+            <input type="number" min={0} max={720} value={f.after_minutes ?? 0} onChange={e => setF({ ...f, after_minutes: Number(e.target.value) })} className={cn(input, 'w-20')} />
+            <span>{t('msg.minutesAfter')}</span>
+          </>}
+          <span className="text-xs text-gray-400">· {t('msg.guestWindow')}</span>
+        </fieldset>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={f.enabled} disabled={ro} onChange={e => setF({ ...f, enabled: e.target.checked })} />{t('msg.enabled')}
+        </label>
+        {preview && <div>
+          <p className="text-xs font-medium text-gray-500 mb-1">{t('msg.preview')}</p>
+          <pre dir="auto" className="whitespace-pre-wrap text-sm bg-emerald-50 border border-emerald-100 rounded-xl p-3 font-sans">{preview}</pre>
+        </div>}
+        {err && <p className="text-sm text-red-600">{err}</p>}
+        {ok && <p className="text-sm text-green-700">{ok}</p>}
+        {!ro && <div className="flex gap-2 flex-wrap justify-end pt-1">
+          {f.id && <button onClick={remove} disabled={busy} className={cn(btn, 'bg-gray-100 hover:bg-gray-200 text-red-700 me-auto')}>{t('msg.customDelete')}</button>}
+          <button onClick={test} disabled={busy || !f.body.trim()} className={cn(btn, 'bg-gray-100 hover:bg-gray-200 text-gray-700')}>{t('msg.sendTest')}</button>
+          <button onClick={save} disabled={busy} className={cn(btn, 'text-white')} style={{ background: RED }}>{t('ui.save')}</button>
+        </div>}
+      </div>
+    </div>
+  )
+}
+
+function CustomMessages() {
+  const { t } = useTranslation()
+  const ro = useRO()
+  const [data, setData] = useState<{ vars: string[]; messages: CustomMsg[] } | null>(null)
+  const [edit, setEdit] = useState<CustomDraft | null>(null)
+  const load = useCallback(async () => { const r = await api('/api/custom-messages'); if (r.ok) setData(await r.json()) }, [])
+  useEffect(() => { load() }, [load])
+  const add = () => setEdit({ id: null, title: '', body: '', enabled: false, kind: 'before', days_before: 1, time: '10:00', after_minutes: null })
+  return (
+    <div>
+      <div className="flex items-center gap-3 flex-wrap mb-2">
+        <h2 className="text-lg font-bold text-gray-900 me-auto">{t('msg.custom')}</h2>
+        {!ro && <button onClick={add} className="px-4 py-2 rounded-xl text-sm font-medium text-white" style={{ background: RED }}>+ {t('msg.customAdd')}</button>}
+      </div>
+      <div className="space-y-3">
+        {data === null ? <Loader2 className="animate-spin text-gray-400" /> : data.messages.length === 0
+          ? <p className="text-sm text-gray-500 bg-white rounded-2xl p-4 shadow-sm">{t('msg.customEmpty')}</p>
+          : data.messages.map(m => (
+            <button key={m.id} onClick={() => setEdit({ ...m })} className="block w-full text-start bg-white rounded-2xl p-4 shadow-sm hover:bg-gray-50">
+              <span className="flex items-center gap-3 flex-wrap">
+                <span className="font-medium text-sm text-gray-900" dir="auto">{m.title}</span>
+                <span className={cn('text-xs', m.enabled ? 'text-green-700' : 'text-gray-400')}>{m.enabled ? t('msg.enabled') : t('msg.off')}</span>
+              </span>
+              <span className="block text-xs text-gray-500 mt-1">{m.next ? <>{t('msg.nextSend')}: <span className="font-semibold text-gray-800">{m.next.text}</span></> : (m.enabled ? t('msg.noMeetingDay') : '')}</span>
+              {m.last_run && <span className="block text-xs text-gray-400">{t('msg.lastRun')}: {m.last_run.meeting_date} — {m.last_run.result}</span>}
+            </button>
+          ))}
+      </div>
+      {edit && data && <CustomMessageEditor draft={edit} vars={data.vars} onClose={() => setEdit(null)} onSaved={load} />}
+    </div>
+  )
+}
+
 function MessagesSection() {
   const { t } = useTranslation()
   const [rows, setRows] = useState<MsgRow[] | null>(null)
@@ -4146,6 +4279,7 @@ function MessagesSection() {
           )}
         </div>
       </div>
+      <CustomMessages />
       {edit && <MessageEditor row={edit} onClose={() => setEdit(null)} onSaved={load} />}
     </div>
   )

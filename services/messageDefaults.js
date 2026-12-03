@@ -492,6 +492,9 @@ const KEYS = {
   password_admin_welcome: { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
   password_group_changed: { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
 };
+// The group's own messages (services/customMessages.js): to the guests of the nearest meeting, with these placeholders
+const CUSTOM = { to: 'guest', vars: [...GUEST, 'group_name', ...MEET, ...PLACE, 'payment_url', 'payment_amount'] };
+
 // anti-spam variants: one of the enabled variants is picked at random for every guest
 for (let i = 1; i <= 7; i++) KEYS[`voting_v${i}`] = { to: 'guest', vars: [...GUEST, 'group_name', 'vote_link', ...MEET], variantOf: 'voting' };
 for (let i = 1; i <= 5; i++) KEYS[`contacts_v${i}`] = { to: 'guest', vars: [...GUEST, 'group_name', 'contacts', ...MEET], variantOf: 'contacts' };
@@ -521,4 +524,4 @@ const setFor = language => TEMPLATES[language] || TEMPLATES.ru;
 const systemFor = language => SYSTEM[language] || SYSTEM.ru;
 const defaultBody = (language, key) => (setFor(language))[key];
 
-module.exports = { TEMPLATES, KEYS, SYSTEM, SCHEDULE, setFor, systemFor, defaultBody };
+module.exports = { TEMPLATES, KEYS, CUSTOM, SYSTEM, SCHEDULE, setFor, systemFor, defaultBody };

@@ -47,8 +47,7 @@ function render(body, vars = {}, { meetingType } = {}) {
 }
 
 // Checks a template before saving. -> null | { code, placeholder?, message }
-function validate(key, body) {
-  const meta = defaults.KEYS[key];
+function validate(key, body, meta = defaults.KEYS[key]) {
   if (!meta) return { code: 'unknown_key', message: `unknown message: ${key}` };
   const text = String(body ?? '');
   if (!text.trim()) return { code: 'empty', message: 'the text cannot be empty' };
@@ -182,6 +181,15 @@ function createMessages({ db, groups, publicBase = 'https://bnisynergy.biz', nex
       default_body: defaults.defaultBody(lang(gid), key), updated_at: r.updated_at };
   };
 
+  // The group's own message (services/customMessages.js): for one guest, and its preview on the example data
+  const custom = (gid, body, guest, meetingDate) =>
+    render(body, { ...groupVars(gid, meetingDate), ...guestVars(guest) }, { meetingType: (group(gid) || {}).meeting_type });
+  function customPreview(gid, body) {
+    const bad = validate('custom', body, defaults.CUSTOM);
+    if (bad) return { error: bad.message, problem: bad, code: 400 };
+    return { text: custom(gid, body, { name: defaults.systemFor(lang(gid)).sampleGuest }, nextMeetingDate(gid) || '') };
+  }
+
   // The data of an example: the nearest meeting of the group and a sample guest/member (labels from the defaults file)
   function sampleVars(gid, key) {
     const sys = defaults.systemFor(lang(gid));
@@ -239,7 +247,7 @@ function createMessages({ db, groups, publicBase = 'https://bnisynergy.biz', nex
     password: pw, login_link: link(gid, '/login') });
 
   return { registration, confirmation, mailNotice, mailInvite, guide, votingOpenGuest, votingOpenGroup, votingBroadcast, contactsBroadcast, catalog, unconfirmed, birthday, password,
-    build, buildVariant, isEnabled, hasVariant, list, save, reset, detail, preview, testText, groupVars, guestVars, link, sampleVars, seed: gid => seedGroup(db, gid, lang(gid)) };
+    build, buildVariant, custom, customPreview, isEnabled, hasVariant, list, save, reset, detail, preview, testText, groupVars, guestVars, link, sampleVars, seed: gid => seedGroup(db, gid, lang(gid)) };
 }
 
 module.exports = { render, validate, dateParts, firstName, seedGroup, createMessages };
