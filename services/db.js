@@ -1022,7 +1022,6 @@ const migrationResult = groupsMigration.runMigration(db, {
 // Task 17c: retired settings are removed (see groupsMigration.dropRetiredSettings).
 groupsMigration.dropRetiredSettings(db);
 groupsMigration.ensureMailGroupSchema(db);
-groupsMigration.seedPositionsFromFile(db, path.join(__dirname, '..', 'scripts', 'positions-he.json'));
 
 // Task 18: member passwords. The columns hold a scrypt hash and an HMAC lookup, never the password itself.
 // "next" is the slot of a password issued by "Forgot password?": it lives next to the old one until the first login with it.
@@ -1096,6 +1095,7 @@ db.exec(`
 for (const g of db.prepare('SELECT id, default_language FROM groups').all()) require('./messages').seedGroup(db, g.id, g.default_language);
 const getFlag = key => { const r = db.prepare('SELECT value FROM platform_flags WHERE key = ?').get(key); return r ? r.value : ''; };
 const setFlag = (key, value) => db.prepare('INSERT INTO platform_flags (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
+groupsMigration.seedPositionsOnStart(db, path.join(__dirname, '..', 'scripts', 'positions-he.json'), { getFlag, setFlag });
 // A deactivated member loses the password (a re-activated one gets a new one): no stale secrets, no unique-index clashes.
 const SECRET_COLS = ['password_hash', 'password_lookup', 'password_next_hash', 'password_next_lookup', 'group_password_lookup', 'group_password_enc'];
 const CLEAR_PW_SQL = "password_hash = NULL, password_lookup = NULL, password_set_at = NULL, password_sent_at = NULL, password_next_hash = NULL, password_next_lookup = NULL, password_next_at = NULL";

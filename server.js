@@ -329,7 +329,7 @@ app.use('/api', (req, res, next) => {
 
 // A person who signed in with the GROUP password (role "member") SEES everything of his group but CHANGES only the members'
 // catalog: any card (create, edit, delete = deactivate, photo, socials, phone) and "send the group password to this member"
-// (except the phone and the deletion of an ADMIN's card, see below). Every other write (guests, voting, settings, messages,
+// (except the phone and the deletion of an ADMIN's card, see below), and ADDS the numbers of a meeting (Group Value). Every other write (guests, voting, settings, messages,
 // schedule, mailings, positions) is a 403.
 // WhatsApp pairing (QR, code, restart) is closed to him too; he sees only the status. Every change goes to the journal.
 const MEMBER_WRITES = [
@@ -340,6 +340,7 @@ const MEMBER_WRITES = [
   ['PUT',    /^\/api\/members\/\d+\/socials$/],
   ['POST',   /^\/api\/members\/\d+\/photo$/],
   ['POST',   /^\/api\/members\/\d+\/group-password\/send$/],
+  ['POST',   /^\/api\/meeting-stats$/],     // Group Value: somebody enters the numbers during the meeting; deleting stays with admins
 ];
 app.use('/api', (req, res, next) => {
   const id = auth.identify(req);

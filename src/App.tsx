@@ -1062,11 +1062,11 @@ function Dashboard({ onInvite, onNavigate, nextMeeting, onNextMeetingChange }: {
     <div className="space-y-5">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
-        {!useRO_dash && <button onClick={onInvite}
+        <button onClick={onInvite}
           className="px-4 py-2 rounded-xl text-white text-sm font-semibold flex items-center gap-2"
           style={{ background: RED }}>
           <Plus size={15} /> {t('dashboard.inviteGuest')}
-        </button>}
+        </button>
       </div>
 
       {/* Next Meeting Management */}
@@ -2451,8 +2451,8 @@ function GroupValueSection() {
         </div>
       )}
 
-      {/* ── Calculator ── */}
-      {!ro && <div className="bg-white rounded-2xl p-5 shadow-sm">
+      {/* ── Calculator: open to everybody who is signed in (task: somebody enters the numbers during the meeting) ── */}
+      <div className="bg-white rounded-2xl p-5 shadow-sm">
         <div className="flex items-center gap-3 mb-4 flex-wrap">
           <h2 className="font-semibold text-gray-800">{t('groupValue.meetingEntry')}</h2>
           <div className="ml-auto flex items-center gap-2">
@@ -2484,7 +2484,7 @@ function GroupValueSection() {
           className="w-full py-2.5 rounded-xl border-2 border-dashed border-gray-200 text-gray-400 text-sm hover:border-red-300 hover:text-red-500 transition-colors flex items-center justify-center gap-2">
           <Plus size={15} /> {t('groupValue.addRow')}
         </button>
-      </div>}
+      </div>
 
       {/* Pending table */}
       {pending.length > 0 && (

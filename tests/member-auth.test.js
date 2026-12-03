@@ -889,6 +889,17 @@ test('server: personal passwords go out once, by events (a new admin position, a
   assert.equal((await j('/api/group-password/init', { method: 'POST', headers: ownerH(bare.id) })).status, 409);
 });
 
+test('server: Group Value - the group password enters the numbers of a meeting and reads them, but deletes nothing', async () => {
+  const body = { meeting_date: '01/12/26', meetings_1on1: 2, referrals: 3, closed_deals: 1, deal_amount: 500 };
+  assert.equal((await j('/api/meeting-stats', { method: 'POST', headers: H(tokMemberB), body })).status, 200);
+  const list = await j('/api/meeting-stats', { headers: H(tokMemberB) });
+  const row = list.body.find(x => x.meeting_date === '01/12/26');
+  assert.equal(row.referrals, 3);
+  assert.equal((await j(`/api/meeting-stats/${row.id}`, { method: 'DELETE', headers: H(tokMemberB) })).status, 403);
+  assert.equal((await j('/api/meeting-stats', { method: 'POST', body })).status, 401);
+  assert.ok(!(await j('/api/meeting-stats', { headers: ownerH(GA) })).body.some(x => x.meeting_date === '01/12/26'), 'another group does not see it');
+});
+
 test('server: own messages to guests - admins and the owner write them, the group password only reads; another group is out of reach', async () => {
   const body = { title: 'Own', body: 'Hi {guest_first_name}', kind: 'before', days_before: 1, time: '12:00' };
   const bTok = H((await login(GB, 'BA100004')).body.token);

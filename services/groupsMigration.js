@@ -343,7 +343,20 @@ function seedPositionsFromFile(db, file, opts = {}) {
   return seedPositions(db, JSON.parse(fs.readFileSync(file, 'utf8')), opts);
 }
 
+// At the start of the server: the positions of the file are added if missing, its ASSIGNMENTS only once in the life of a database and
+// never when somebody already holds a position. After that the assignments belong to the admins: a removed one does not come back.
+const SEEDED_FLAG = 'positions_assignments_seeded';
+function seedPositionsOnStart(db, file, { getFlag, setFlag, groupId = DEFAULT_GROUP_ID, log = console.log }) {
+  if (!fs.existsSync(file)) return null;
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const first = !getFlag(SEEDED_FLAG) && !db.prepare('SELECT 1 FROM member_positions WHERE group_id = ? LIMIT 1').get(groupId);
+  const out = seedPositions(db, first ? data : { ...data, assignments: [] }, { groupId, log });
+  setFlag(SEEDED_FLAG, '1');
+  return out;
+}
+
 module.exports = {
+  seedPositionsOnStart,
   DEFAULT_GROUP_ID, SCHEMA_VERSION, LEGACY_PAYBOX_LINK, GROUP_SETTING_KEYS, GROUP_SETTING_DEFAULTS, moveSettingsToGroup, dropRetiredSettings, RETIRED_KEYS, ensureMailGroupSchema, runMigration, needsMigration, backupBeforeMigration,
   seedPositions, seedPositionsFromFile, fillInvitedByIds, hasColumn, hasTable,
 };

@@ -341,3 +341,9 @@ Every WhatsApp text and the time of every automatic mailing is data of a group, 
 - **Schedule.** Table `group_schedule` (per group and mailing: `before` N days + time, `after` N minutes after the start, or `daily`) and the journal
   `job_runs` (one row per group, job and meeting: a mailing is never repeated, a restart does not repeat it). A mailing to guests must be between
   08:00 and 21:00. The scheduler checks every 30 s, in the time zone of each active group; a firing is picked up within 5 minutes of its time.
+
+**Group Value and invitations.** A person who signed in with the group password also ADDS the numbers of a meeting on the Group Value page
+(`POST /api/meeting-stats`; deleting an entry is for admins and the owner) and has "Пригласить гостя" on the dashboard.
+
+**Positions seed.** `scripts/positions-he.json` assigns people only once, into a database where nobody holds a position yet. Later restarts only
+add missing positions: an assignment removed or changed by an admin stays so.

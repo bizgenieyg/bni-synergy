@@ -7,6 +7,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'groups-'));
 process.env.DB_PATH = path.join(TMP, 'app.db');
 process.env.BACKUP_DIR = path.join(TMP, 'backups-app');
 
+const TMP_SEED = fs.mkdtempSync(path.join(os.tmpdir(), 'groups-seed-'));
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
@@ -305,6 +306,25 @@ test('positions seed matches members, logs the rest, and is idempotent', () => {
   assert.equal(r2.positions, 0);
   assert.equal(r2.assigned, 0);
   assert.equal(snap(), before);
+});
+
+test('positions at the start: people are assigned from the file only once; a removed assignment does not come back after a restart', () => {
+  const db = dbm.db;
+  const file = path.join(TMP_SEED, 'positions.json');
+  fs.writeFileSync(file, JSON.stringify(POSITIONS));
+  const flags = {}; const flagApi = { getFlag: k => flags[k] || '', setFlag: (k, v) => { flags[k] = v; }, log: () => {} };
+  clearPositions(db);
+  assert.equal(mig.seedPositionsOnStart(db, file, flagApi).assigned, 2, 'a new database');
+  db.exec('DELETE FROM member_positions');                                  // the admins removed them all
+  assert.equal(mig.seedPositionsOnStart(db, file, flagApi).assigned, 0);    // restart
+  assert.equal(db.prepare('SELECT COUNT(*) c FROM member_positions').get().c, 0);
+  // an existing database without the flag where somebody holds a position: nothing is added either
+  const one = db.prepare("SELECT id FROM members WHERE group_id = 1 LIMIT 1").get().id;
+  const pos = db.prepare('SELECT id FROM positions WHERE group_id = 1 LIMIT 1').get().id;
+  db.prepare('INSERT INTO member_positions (member_id, position_id, group_id, is_head) VALUES (?, ?, 1, 0)').run(one, pos);
+  delete flags.positions_assignments_seeded;
+  assert.equal(mig.seedPositionsOnStart(db, file, flagApi).assigned, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) c FROM member_positions').get().c, 1);
 });
 
 test('member positions: several per member, head flag, positions of another group are refused', () => {
