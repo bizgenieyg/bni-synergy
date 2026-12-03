@@ -857,7 +857,7 @@ const roleIs = (...roles) => (req, res, next) => { const id = auth.identify(req)
 // Everything about the group password is an admin's (of this group) or the owner's: the Show button, the broadcast, the change.
 const staffAdmin = roleIs('admin', 'owner');
 app.get('/api/passwords/status', staffAdmin, (req, res) => res.json(passwordMailer.status(req.groupId)));
-// Personal passwords of admins go out by themselves (autoSend); this button is for an admin who lost the message
+// The first personal password goes out when the position is assigned (welcome); this button is for an admin who did not get it or lost it
 app.post('/api/members/:id/password/send', staffAdmin, async (req, res) => passwordReply(res, await passwordMailer.sendNew(req.groupId, Number(req.params.id))));
 
 // The group password: "Show" (decrypted, only for an admin), first password, send to all, change and send to all.
@@ -1065,7 +1065,7 @@ app.get('/api/positions', (req, res) => {
 app.put('/api/members/:id/positions', (req, res) => {
   const r = groups.setMemberPositions(Number(req.params.id), req.body && req.body.positions);
   if (r.error) return res.status(400).json({ error: r.error });
-  passwordMailer.autoSend(req.groupId).catch(err => console.warn('[Passwords] auto send failed:', err.message));   // a new admin gets his personal password at once
+  passwordMailer.welcome(req.groupId, Number(req.params.id)).catch(err => console.warn('[Passwords] send failed:', err.message));   // a new admin gets his personal password, once
   res.json({ success: true, positions: r.positions });
 });
 
@@ -1621,11 +1621,6 @@ const scheduler = require('./services/groupScheduler').createGroupScheduler({
 app.listen(PORT, () => {
   startWahaWatchdog();
   scheduler.start();
-  // Personal passwords of admins go out by themselves: at start and every 10 minutes (PASSWORD_AUTOSEND=0 switches it off; tests do)
-  if (process.env.PASSWORD_AUTOSEND !== '0') {
-    setTimeout(() => passwordMailer.autoSendAll(), 20_000).unref();
-    setInterval(() => passwordMailer.autoSendAll(), 10 * 60_000).unref();
-  }
   console.log(`\n🟢 BNI server running on http://localhost:${PORT}`);
   console.log(`   Guest form   : http://localhost:${PORT}/guest`);
   console.log(`   Member form  : http://localhost:${PORT}/member`);

@@ -267,12 +267,12 @@ from the server, never from the browser.
 - **Sending** (only while the group's WhatsApp is `WORKING`; batches of 10, 10-50 s between messages, 5-10 min between batches; progress in the UI; a rerun
   skips those who already got the CURRENT password; texts are templates of the group, task 19). **Password messages ignore `groups.test_mode`**
   (it belongs to the messages made from received letters): they always go to the phone on the card.
-  - **Personal passwords of admins go out by themselves** (template `password_admin_welcome`, locked). A check runs at the start (after 20 s) and every
-    10 minutes, and right after a group is activated and after a position with `grants_admin` is given: every admin of an `active` group who has no
-    personal password and no mark that one was sent gets one. WhatsApp not `WORKING`: nothing is sent, a warning in the log, the next check tries
-    again. Idempotent and restart-safe: `password_sent_at` is written right after the send. A failed number is tried 3 times until the next restart.
-    A phone that was put on a card with the group password and not confirmed by an admin since (journal) gets no automatic password; the
-    button below still works. `PASSWORD_AUTOSEND=0` switches the timer off (the tests do).
+  - **The first personal password of an admin is sent once, by an event** (template `password_admin_welcome`, locked): when a member gets a position
+    with `grants_admin` in an `active` group (to that member only), and when a group is activated (to its admins). **No timers, no background checks,
+    no retries.** An admin who already has a personal password gets nothing. WhatsApp not `WORKING` or the send fails: nothing is stored, a warning in
+    the log and in the admin; use the button below. A phone that was put on a card with the group password and not confirmed by an admin since
+    (journal) gets no password by itself; the button still works.
+    Admins who held their positions before the deploy get nothing by themselves: assign the position anew (owner, `/owner`) or press the button.
   - admin or owner, per admin: "Выслать новый личный пароль" (an admin who lost the message; the old password stops working);
   - admin, group settings: "Разослать пароль группы всем участникам" (everybody, admins too, get the same text), "Сменить пароль группы и разослать
     всем", "Показать". Nothing is sent to the members of group 1 by the deploy;

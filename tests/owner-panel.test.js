@@ -32,7 +32,7 @@ async function start(env) {
   const port = 38000 + Math.floor(Math.random() * 1500);
   const base = `http://127.0.0.1:${port}`;
   const srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, stdio: 'ignore',
-    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', PASSWORD_AUTOSEND: '0', ADMIN_PASSWORD: 'adm-pw', WAHA_URL: 'http://127.0.0.1:1', MAIL_INTAKE_SECRET: '', OWNER_PASSWORD: '', ...env } });
+    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: 'test-pepper', ADMIN_PASSWORD: 'adm-pw', WAHA_URL: 'http://127.0.0.1:1', MAIL_INTAKE_SECRET: '', OWNER_PASSWORD: '', ...env } });
   servers.push(srv);
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/api/test')).ok) return base; } catch {} await wait(250); }
   assert.fail('server did not start');

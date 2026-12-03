@@ -211,14 +211,14 @@ const personalIn = text => /\b[A-Z]{2}\d{6}\b/.exec(text)[0];
 const phoneKey = p => dbm.normalizePhone(p);
 const sentOf = (sent, m) => sent.filter(s => phoneKey(s.phone) === phoneKey(m.phone));
 
-test('automatic personal passwords: only ADMINS of an ACTIVE group get one; batches of 10, 10-50 s between messages, 5-10 min between batches; no duplicates on a rerun', async () => {
+test('activation of a group: only its ADMINS get a personal password; batches of 10, 10-50 s between messages, 5-10 min between batches; no duplicates on a rerun', async () => {
   const g = newGroup('roll'); withGroupPassword(g);
   const admins = Array.from({ length: 25 }, (_, i) => newAdmin(g, `Admin Number${i}`));
   const plain = Array.from({ length: 4 }, (_, i) => newMember(g, `Plain Number${i}`));
   const { mailer, sent, sleeps, logs } = mailerFor(g);
-  assert.equal((await mailer.autoSend(g.id)).nothing, true); assert.equal(sent.length, 0);        // a group in setup: nothing goes out
+  assert.equal((await mailer.welcome(g.id)).nothing, true); assert.equal(sent.length, 0);        // a group in setup: nothing goes out
   activate(g);
-  const r = await mailer.autoSend(g.id);
+  const r = await mailer.welcome(g.id);
   assert.equal(r.started, true);
   assert.equal(r.job.total, 25); assert.equal(r.job.batches, 3);
   const job = await finish(mailer, g.id);
@@ -242,31 +242,30 @@ test('automatic personal passwords: only ADMINS of an ACTIVE group get one; batc
     assert.ok(!logs.join('\n').includes(p), 'a password in the log');
   }
   sent.length = 0;
-  const again = await mailer.autoSend(g.id);
+  const again = await mailer.welcome(g.id);
   assert.equal(again.nothing, true); assert.equal(sent.length, 0);
   const st = mailer.status(g.id);
   assert.equal(st.pending, 0); assert.equal(st.admins, 25); assert.equal(st.with_password, 25); assert.equal(st.logged_in, 25);
   void admins;
 });
 
-test('automatic personal passwords: nothing without a WORKING WhatsApp, sent after it recovers; a failed message is retried on the next run only; 3 failures in a row stop it', async () => {
+test('first password without a WORKING WhatsApp or with a failing number: nothing is stored, a warning for the admins, nothing is retried by itself; 3 failures in a row stop a batch', async () => {
   const g = newGroup('roll2'); activate(g); const ms = Array.from({ length: 5 }, (_, i) => newAdmin(g, `Retry Man${i}`));
   const { mailer, sent, state, logs } = mailerFor(g);
   state.status = 'SCAN_QR_CODE';
-  const no = await mailer.autoSend(g.id);
+  const no = await mailer.welcome(g.id, ms[0].id);
   assert.equal(no.error, 'whatsapp_not_working'); assert.equal(no.status, 'SCAN_QR_CODE'); assert.equal(sent.length, 0);
   assert.equal(mailer.status(g.id).with_password, 0);
   assert.ok(logs.some(l => /WhatsApp is SCAN_QR_CODE/.test(l)), 'a warning is logged');
+  assert.ok(mailer.status(g.id).warnings.some(w => /SCAN_QR_CODE/.test(w.reason)), 'the admins see it');
   state.status = 'WORKING'; state.failFor.add(ms[2].phone);
-  await mailer.autoSend(g.id); const j1 = await finish(mailer, g.id);
-  assert.equal(j1.sent, 4); assert.equal(j1.failed, 1);
+  assert.equal((await mailer.welcome(g.id, ms[2].id)).error, 'send_failed');
   assert.equal(rowOf(ms[2].id).password_hash, null);               // a failed send leaves no password behind
-  state.failFor.clear(); sent.length = 0;
-  await mailer.autoSend(g.id); const j2 = await finish(mailer, g.id);
-  assert.equal(j2.sent, 1); assert.equal(sent.length, 1);
+  assert.ok(mailer.status(g.id).warnings.some(w => w.reason.includes(`member ${ms[2].id}`)));
+  assert.equal(sent.length, 0);
   const g2 = newGroup('roll3'); activate(g2); const m2 = Array.from({ length: 6 }, (_, i) => newAdmin(g2, `Down Man${i}`));
   const b = mailerFor(g2); m2.forEach(m => b.state.failFor.add(m.phone));
-  await b.mailer.autoSend(g2.id); const j3 = await finish(b.mailer, g2.id);
+  await b.mailer.welcome(g2.id); const j3 = await finish(b.mailer, g2.id);
   assert.equal(j3.state, 'aborted'); assert.equal(j3.failed, 3);
 });
 
@@ -274,7 +273,7 @@ test('one admin: a new personal password replaces the old one; a plain member ha
   const g = newGroup('roll4'); activate(g); const m = newAdmin(g, 'Test Man'); const plain = newMember(g, 'Plain Man');
   dbm.db.prepare('UPDATE groups SET test_mode = 1 WHERE id = ?').run(g.id);
   const { mailer, sent, state } = mailerFor(g);
-  await mailer.autoSend(g.id); await finish(mailer, g.id);
+  await mailer.welcome(g.id); await finish(mailer, g.id);
   assert.equal(sent.length, 1); assert.equal(sent[0].phone, m.phone); assert.doesNotMatch(sent[0].text, /\[בדיקה\]/);   // test_mode=1: still the real phone, no test marker
   const old = personalIn(sent[0].text);
   assert.equal(mauth.login(g.id, old).kind, 'admin');
@@ -417,12 +416,12 @@ test('forgot password: a member gets the group password; an admin also gets a NE
   assert.ok(!logs.join('\n').includes(gp) && !logs.join('\n').includes(personal));
 });
 
-test('passwords ignore test_mode: automatic, group broadcast, single send and "forgot" all go to the real phones', async () => {
+test('passwords ignore test_mode: first password, group broadcast, single send and "forgot" all go to the real phones', async () => {
   const g = newGroup('tmode'); activate(g); withGroupPassword(g);
   dbm.db.prepare('UPDATE groups SET test_mode = 1 WHERE id = ?').run(g.id);
   const a1 = newAdmin(g, 'Real Admin'); const a2 = newAdmin(g, 'Real Admin2'); const p = newMember(g, 'Real Plain');
   const { mailer, sent } = mailerFor(g);
-  await mailer.autoSend(g.id); await finish(mailer, g.id);
+  await mailer.welcome(g.id); await finish(mailer, g.id);
   assert.deepEqual(sent.map(s => phoneKey(s.phone)).sort(), [phoneKey(a1.phone), phoneKey(a2.phone)].sort());
   sent.length = 0;
   await mailer.startGroupBroadcast(g.id); await finish(mailer, g.id);
@@ -437,43 +436,28 @@ test('passwords ignore test_mode: automatic, group broadcast, single send and "f
   dbm.db.prepare('UPDATE groups SET test_mode = 0 WHERE id = ?').run(g.id);
 });
 
-test('automatic passwords survive a restart: a second mailer (the server after a restart) sends nothing twice; autoSendAll covers every active group', async () => {
-  const g1 = newGroup('auto1'); activate(g1); const g2 = newGroup('auto2'); const x = newAdmin(g1, 'Auto One'); const y = newAdmin(g2, 'Auto Two');
-  const first = mailerFor(g1);
-  await first.mailer.autoSendAll(); await Promise.all([...first.mailer.jobs.values()].map(j => j.promise));
-  assert.equal(sentOf(first.sent, x).length, 1);
-  assert.equal(sentOf(first.sent, y).length, 0, 'a group in setup gets nothing');
-  const restarted = mailerFor(g1);
-  await restarted.mailer.autoSendAll(); await Promise.all([...restarted.mailer.jobs.values()].map(j => j.promise));
-  assert.equal(sentOf(restarted.sent, x).length, 0, 'no repeat after a restart');
-  activate(g2);                                                          // the group is activated: its admins get theirs
-  await restarted.mailer.autoSend(g2.id); await finish(restarted.mailer, g2.id);
-  assert.equal(sentOf(restarted.sent, y).length, 1);
-  // a member who becomes an admin later gets his password once; a plain member never
-  const later = newMember(g1, 'Later Admin'); const stay = newMember(g1, 'Stays Plain');
-  assert.equal((await restarted.mailer.autoSend(g1.id)).nothing, true);
-  giveAdmin(g1, later);
-  await restarted.mailer.autoSend(g1.id); await finish(restarted.mailer, g1.id);
-  assert.equal(sentOf(restarted.sent, later).length, 1); assert.equal(sentOf(restarted.sent, stay).length, 0);
-  assert.equal((await restarted.mailer.autoSend(g1.id)).nothing, true);
-});
-
-test('a group with the migrated group password (group 1 after the deploy): its admins without a password get ONE message each at the start, the other members get nothing, a second start repeats nothing', async () => {
-  const g1 = newGroup('deployed', { language: 'ru' }); activate(g1);
-  const a = newAdmin(g1, 'Deploy Admin One'); const b = newAdmin(g1, 'Deploy Admin Two'); const plain = newMember(g1, 'Deploy Plain');
-  withGroupPassword(g1, 'Synergy4821');                       // the old ADMIN_PASSWORD, as the group password
-  const first = mailerFor(g1);
-  await first.mailer.autoSendAll(); await Promise.all([...first.mailer.jobs.values()].map(j => j.promise));
-  assert.equal(sentOf(first.sent, a).length, 1); assert.equal(sentOf(first.sent, b).length, 1); assert.equal(sentOf(first.sent, plain).length, 0);
-  const t = sentOf(first.sent, a)[0].text;
+test('a position is assigned: ONE message to THAT member only, once; other admins without a password, plain members and a group in setup get nothing', async () => {
+  const g = newGroup('assign', { language: 'ru' }); activate(g); withGroupPassword(g, 'Synergy4821');
+  const old = newAdmin(g, 'Old Admin'); const plain = newMember(g, 'Assign Plain'); const later = newMember(g, 'Later Admin');
+  const { mailer, sent } = mailerFor(g);
+  assert.equal((await mailer.welcome(g.id, later.id)).nothing, true, 'not an admin yet');
+  giveAdmin(g, later);
+  const both = await Promise.all([mailer.welcome(g.id, later.id), mailer.welcome(g.id, later.id)]);   // two saves in a row
+  assert.equal(both.filter(r => r.sent).length, 1);
+  assert.equal(sent.length, 1); assert.equal(sentOf(sent, later).length, 1);
+  assert.equal(sentOf(sent, old).length, 0, 'an admin who was not just assigned gets nothing');
+  const t = sent[0].text;
   assert.match(t, /^Вы — админ группы .+\. Чтобы вам стали доступны изменения, выйдите из системы и войдите заново с вашим личным паролем: [A-Z]{2}\d{6}\nВход: /);
   assert.ok(!t.includes('Synergy4821'), 'the group password is not in it');
-  const second = mailerFor(g1);                                // the server restarted
-  await second.mailer.autoSendAll(); await Promise.all([...second.mailer.jobs.values()].map(j => j.promise));
-  assert.equal(sentOf(second.sent, a).length + sentOf(second.sent, b).length, 0);
+  assert.equal(mauth.login(g.id, personalIn(t)).kind, 'admin');
+  assert.equal((await mailer.welcome(g.id, later.id)).nothing, true);
+  assert.equal((await mailerFor(g).mailer.welcome(g.id, later.id)).nothing, true, 'no repeat after a restart');
+  assert.equal((await mailer.welcome(g.id, plain.id)).nothing, true);
+  const setup = newGroup('assign2'); const early = newAdmin(setup, 'Early Admin'); const b = mailerFor(setup);
+  assert.equal((await b.mailer.welcome(setup.id, early.id)).nothing, true); assert.equal(b.sent.length, 0);
 });
 
-test('a phone put on a card with the GROUP password never receives the personal password of an admin automatically or on "forgot"', async () => {
+test('a phone put on a card with the GROUP password never receives the personal password of an admin by itself or on "forgot"', async () => {
   const g = newGroup('taint'); activate(g); withGroupPassword(g);
   const admin = newAdmin(g, 'Tainted Admin'); mauth.setPassword(admin.id, 'TA111111', { sent: true });
   const clean = newAdmin(g, 'Clean Admin'); mauth.setPassword(clean.id, 'CA111111', { sent: true });
@@ -487,15 +471,15 @@ test('a phone put on a card with the GROUP password never receives the personal 
   assert.equal(sent.length, 1, 'only the group password goes out');
   assert.ok(!sent.some(s => /\b[A-Z]{2}\d{6}\b/.test(s.text)), 'no personal password');
   assert.ok(rowOf(admin.id).password_next_hash === null);
-  // an admin who has no password yet and a tainted phone is skipped by the automatic send
+  // an admin who has no password yet and a tainted phone gets none when the position is saved
   dbm.db.prepare('UPDATE members SET password_hash = NULL, password_lookup = NULL, password_sent_at = NULL WHERE id = ?').run(admin.id);
   sent.length = 0;
-  assert.equal((await mailer.autoSend(g.id)).nothing, true); assert.equal(sent.length, 0);
+  assert.equal((await mailer.welcome(g.id, admin.id)).nothing, true); assert.equal(sent.length, 0);
   // an admin edits the phone (or reverts the change): clean again
   const list = changes.list(g.id, admin.id); const ch = list.find(c => c.field === 'phone');
   assert.equal(changes.revert(g.id, ch.id, { kind: 'admin', memberId: clean.id }).success, true);
   assert.equal(mailer.phoneTainted(rowOf(admin.id)), false);
-  await mailer.autoSend(g.id); await finish(mailer, g.id);
+  assert.equal((await mailer.welcome(g.id, admin.id)).sent, true);
   assert.equal(sentOf(sent, admin).length, 1);
 });
 
@@ -596,7 +580,7 @@ test('server: start', async () => {
   const port = 40500 + Math.floor(Math.random() * 400);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, ['server.js'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: PEPPER, PASSWORD_AUTOSEND: '0', ADMIN_PASSWORD: 'legacy-pw', OWNER_PASSWORD: 'owner-pw',
+    env: { ...process.env, PORT: String(port), PASSWORD_PEPPER: PEPPER, ADMIN_PASSWORD: 'legacy-pw', OWNER_PASSWORD: 'owner-pw',
       WAHA_URL: `http://127.0.0.1:${waha.address().port}`, MAIL_INTAKE_SECRET: '', LOGIN_GROUP_DELAY_MS: '400', PASSWORD_PAUSE_SCALE: '0', MAIL_INTAKE_TEST_PHONE: '0509999999' } });
   server.stdout.on('data', d => { serverLog += d; }); server.stderr.on('data', d => { serverLog += d; });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/api/test')).ok) return; } catch {} await wait(250); }
@@ -854,7 +838,7 @@ test('server: a new member can be sent the group password by anybody of the grou
   assert.ok(sentTo('0521110030')[0].text.includes(fresh));
 });
 
-test('server: personal passwords go out BY THEMSELVES (a new admin position, activation of a group); plain members get none; the button for one admin is for admins and the owner', async () => {
+test('server: personal passwords go out once, by events (a new admin position, activation of a group); plain members get none; the button for one admin is for admins and the owner', async () => {
   const gb = groups.getGroup(GB); const oh = ownerH(GB);
   const bTok = H((await login(GB, 'BA100004')).body.token);
   // there is no owner button for the rollout any more

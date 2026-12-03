@@ -131,7 +131,7 @@ function createOwnerRouter(deps) {
     if (status === 'active') {
       const out = await groupSetup.activateGroup(db, groups, deps.waha, g.id);
       if (out.error) return res.status(409).json({ error: out.error, missing: out.missing || [] });
-      if (deps.passwords && deps.passwords.autoSend) deps.passwords.autoSend(g.id).catch(err => console.warn('[Passwords] auto send failed:', err.message));   // the admins get their personal passwords
+      if (deps.passwords && deps.passwords.welcome) deps.passwords.welcome(g.id).catch(err => console.warn('[Passwords] send failed:', err.message));   // the admins get their personal passwords
       return res.json({ success: true, status: out.group.status });
     }
     if (status === 'setup') {
@@ -165,7 +165,7 @@ function createOwnerRouter(deps) {
     res.json({ success: true, test_mode: v ? 1 : 0 });
   });
 
-  // Status of the passwords of a group (task 18). Personal passwords of the admins go out by themselves (services/passwordMailer autoSend);
+  // Status of the passwords of a group (task 18). Personal passwords of the admins go out once, by events (services/passwordMailer welcome);
   // the password of the group itself is managed by its admins.
   r.get('/groups/:id/passwords/status', (req, res) => res.json(deps.passwords.status(req.ownerGroup.id)));
 
