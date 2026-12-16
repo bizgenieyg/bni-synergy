@@ -125,6 +125,7 @@ function create(WAHA_SESSION) {
       if (!hasConsent(r)) { results.push({ phone: r.phone, status: 'skipped_no_consent' }); continue; }
       try {
         const text = buildText(r);
+        if (!text) { results.push({ phone: r.phone, status: 'skipped_no_text' }); continue; }   // the message is off for this recipient (e.g. a candidate)
         await sendMessage(r.phone, text);
         results.push({ phone: r.phone, status: 'sent' });
       } catch (err) {
@@ -150,6 +151,7 @@ function create(WAHA_SESSION) {
       if (!recipient.phone) { results.failed++; continue; }
       try {
         const text = messageFn(recipient);
+        if (!text) { results.skipped++; continue; }   // nothing to send to this recipient (switched off / suppressed): no pause either
         await sendMessage(recipient.phone, text);
         results.sent++;
         console.log(`[WA] Sent to ${recipient.phone}`);

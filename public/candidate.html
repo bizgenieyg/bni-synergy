@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>BNI</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif;background:#f3f4f6;color:#111827;line-height:1.45}
+  main{max-width:720px;margin:0 auto;padding:16px}
+  h1{font-size:22px;margin:8px 0 2px} h2{font-size:16px;margin:0 0 10px}
+  .brand{color:#CF2030;font-weight:900;letter-spacing:.08em}
+  .card{background:#fff;border-radius:14px;padding:16px;margin:12px 0;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+  label{display:block;font-size:12px;color:#6b7280;margin:10px 0 3px}
+  input[type=text],input[type=email],input[type=url]{width:100%;padding:10px;border:1px solid #d1d5db;border-radius:10px;font-size:15px}
+  input[disabled]{background:#f9fafb;color:#6b7280}
+  button{border:0;border-radius:10px;padding:10px 16px;font-size:15px;cursor:pointer;background:#CF2030;color:#fff}
+  button.sec{background:#e5e7eb;color:#111827} button[disabled]{opacity:.5;cursor:default}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .muted{color:#6b7280;font-size:13px} .ok{color:#15803d} .err{color:#b91c1c}
+  .stage{font-weight:600;margin:14px 0 4px;font-size:14px}
+  .step{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid #f3f4f6}
+  .step .t{flex:1} .step.mine{background:#fff7ed;margin:0 -8px;padding:8px;border-radius:8px}
+  .box{width:22px;height:22px;border:2px solid #9ca3af;border-radius:6px;flex:none;display:flex;align-items:center;justify-content:center;font-size:14px;margin-top:2px}
+  .box.on{background:#16a34a;border-color:#16a34a;color:#fff}
+  .bar{height:8px;background:#e5e7eb;border-radius:6px;overflow:hidden}.bar i{display:block;height:100%;background:#16a34a}
+  .photo{width:84px;height:84px;border-radius:12px;object-fit:cover;background:#e5e7eb}
+  .soc{display:flex;gap:6px;margin:6px 0}.soc input{flex:1}
+  code{background:#f3f4f6;padding:2px 6px;border-radius:6px;word-break:break-all;display:block;margin:6px 0}
+  a{color:#CF2030}
+</style>
+</head>
+<body>
+<main id="app"><p class="muted">…</p></main>
+<script>
+const I18N = {
+  ru: { title:'Страница кандидата', hello:'Здравствуйте', notFound:'Ссылка недействительна или процесс приёма уже завершён.', progress:'Ход приёма', of:'из', ceremony:'День приёма', mentor:'Наставник', notSet:'пока не назначен',
+    mySteps:'Ваши шаги', mark:'Отметить как выполненное', profile:'Ваши данные', nameHe:'Имя на иврите (как в BNI Connect)', profession:'Сфера деятельности', professionHe:'Сфера деятельности на иврите', email:'E-mail',
+    birthday:'День рождения (ДД/ММ)', whatsapp:'WhatsApp (номер или ссылка)', photo:'Фото', logo:'Логотип', upload:'Загрузить', socials:'Соцсети и сайт', addSocial:'+ Добавить', save:'Сохранить', saved:'Сохранено', failed:'Не удалось сохранить',
+    guestLink:'Ваша ссылка для записи гостей', guestHint:'Отправьте её гостям: они запишутся на встречу как приглашённые вами.', copy:'Копировать', copied:'Скопировано', links:'Полезные ссылки', responsible:'Ответственный',
+    due:'Срок', name:'Имя', phone:'Телефон', waiting:'Шаги команды (только просмотр)', joined:'Вы стали участником группы. Поздравляем!', platform:'Сеть', url:'Ссылка' },
+  he: { title:'דף המועמד/ת', hello:'שלום', notFound:'הקישור אינו תקף או שתהליך הקבלה הסתיים.', progress:'מהלך הקבלה', of:'מתוך', ceremony:'יום הקבלה', mentor:'מנטור/ית', notSet:'טרם נקבע',
+    mySteps:'הצעדים שלך', mark:'סמן/י כבוצע', profile:'הפרטים שלך', nameHe:'שם בעברית (כפי שב-BNI Connect)', profession:'תחום עיסוק', professionHe:'תחום עיסוק בעברית', email:'אימייל',
+    birthday:'יום הולדת (יום/חודש)', whatsapp:'וואטסאפ (מספר או קישור)', photo:'תמונה', logo:'לוגו', upload:'העלאה', socials:'רשתות חברתיות ואתר', addSocial:'+ הוספה', save:'שמירה', saved:'נשמר', failed:'השמירה נכשלה',
+    guestLink:'הקישור שלך לרישום אורחים', guestHint:'שלח/י אותו לאורחים: הם יירשמו לפגישה כמוזמנים שלך.', copy:'העתקה', copied:'הועתק', links:'קישורים שימושיים', responsible:'אחראי/ת',
+    due:'מועד אחרון', name:'שם', phone:'טלפון', waiting:'צעדי הצוות (לצפייה בלבד)', joined:'הצטרפת לקבוצה. מזל טוב!', platform:'רשת', url:'קישור' },
+  en: { title:'Candidate page', hello:'Hello', notFound:'This link is not valid, or the admission process is finished.', progress:'Admission progress', of:'of', ceremony:'Ceremony day', mentor:'Mentor', notSet:'not set yet',
+    mySteps:'Your steps', mark:'Mark as done', profile:'Your details', nameHe:'Name in Hebrew (as in BNI Connect)', profession:'Profession', professionHe:'Profession in Hebrew', email:'E-mail',
+    birthday:'Birthday (DD/MM)', whatsapp:'WhatsApp (number or link)', photo:'Photo', logo:'Logo', upload:'Upload', socials:'Social links and website', addSocial:'+ Add', save:'Save', saved:'Saved', failed:'Could not save',
+    guestLink:'Your guest registration link', guestHint:'Send it to your guests: they register for the meeting as invited by you.', copy:'Copy', copied:'Copied', links:'Useful links', responsible:'Responsible',
+    due:'Due', name:'Name', phone:'Phone', waiting:"The team's steps (view only)", joined:'You are a member of the group now. Congratulations!', platform:'Network', url:'Link' },
+};
+const token = new URLSearchParams(location.search).get('t') || '';
+const $app = document.getElementById('app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+let T = I18N.ru, D = null, socials = [];
+const api = (path, opt = {}) => fetch(`/api/candidate-page/${encodeURIComponent(token)}${path}`, { ...opt, headers: opt.body && !(opt.body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined });
+
+async function load() {
+  if (token.length < 20) return fail();
+  const r = await api('');
+  if (!r.ok) return fail();
+  D = await r.json();
+  T = I18N[D.group.language] || I18N.ru;
+  document.documentElement.lang = D.group.language; document.documentElement.dir = D.group.language === 'he' ? 'rtl' : 'ltr';
+  document.title = `${T.title} · ${D.group.name || 'BNI'}`;
+  if (!socials.length) socials = (D.socials || []).map(s => ({ ...s }));
+  render();
+}
+function fail() { document.title = 'BNI'; $app.innerHTML = `<div class="card"><span class="brand">BNI</span><p>${esc(I18N[(navigator.language || '').startsWith('he') ? 'he' : 'ru'].notFound)}</p></div>`; }
+
+function render() {
+  const pct = D.total ? Math.round((D.done / D.total) * 100) : 0;
+  const mine = D.steps.filter(s => s.mine), others = D.steps.filter(s => !s.mine);
+  const stageOf = list => { let last = null; return list.map(s => { const h = s.stage_title !== last ? `<div class="stage">${esc(s.stage_title)}</div>` : ''; last = s.stage_title; return h + stepHtml(s); }).join(''); };
+  const stepHtml = s => `<div class="step ${s.mine ? 'mine' : ''}"><div class="box ${s.done ? 'on' : ''}">${s.done ? '✓' : ''}</div><div class="t">${esc(s.action)}
+      ${s.subitems.length ? '<ul style="margin:4px 0 0;padding-inline-start:18px">' + s.subitems.map((x, i) => `<li>${esc(x)}</li>`).join('') + '</ul>' : ''}
+      <div class="muted">${s.responsible.length ? esc(T.responsible) + ': ' + esc(s.responsible.join(', ')) : ''}${s.due_date ? ' · ' + esc(T.due) + ': ' + esc(s.due_date) : ''}</div>
+      ${s.mine && !s.done ? `<button style="margin-top:6px" onclick="markStep(${s.id})">${esc(T.mark)}</button>` : ''}</div></div>`;
+  $app.innerHTML = `
+    <div class="card"><span class="brand">BNI</span> <span class="muted">${esc(D.group.name || '')}</span>
+      <h1>${esc(T.hello)}, ${esc((D.name || '').split(' ')[0])}!</h1>
+      ${D.status === 'done' ? `<p class="ok">${esc(T.joined)}</p>` : ''}
+      <div class="muted">${esc(T.ceremony)}: <b>${esc(D.ceremony_display || T.notSet)}</b> · ${esc(T.mentor)}: <b>${esc(D.mentor_name || T.notSet)}</b></div></div>
+    <div class="card"><h2>${esc(T.progress)}: ${D.done} ${esc(T.of)} ${D.total}</h2><div class="bar"><i style="width:${pct}%"></i></div></div>
+    ${mine.length ? `<div class="card"><h2>${esc(T.mySteps)}</h2>${stageOf(mine)}</div>` : ''}
+    <div class="card"><h2>${esc(T.profile)}</h2>
+      <div class="row"><img class="photo" id="ph" src="${esc(D.photo || '')}" alt="" ${D.photo ? '' : 'style="visibility:hidden"'}>
+        <div><label>${esc(T.photo)}</label><input type="file" accept="image/*" onchange="upload('photo', this)"></div>
+        <img class="photo" id="lg" src="${esc(D.logo || '')}" alt="" ${D.logo ? '' : 'style="visibility:hidden"'}>
+        <div><label>${esc(T.logo)}</label><input type="file" accept="image/*" onchange="upload('logo', this)"></div></div>
+      <label>${esc(T.name)}</label><input type="text" value="${esc(D.name)}" disabled>
+      <label>${esc(T.phone)}</label><input type="text" value="${esc(D.phone)}" disabled dir="ltr">
+      <label>${esc(T.nameHe)}</label><input type="text" id="f_name_he" value="${esc(D.name_he)}" maxlength="80">
+      <label>${esc(T.profession)}</label><input type="text" id="f_profession" value="${esc(D.profession)}" maxlength="50">
+      <label>${esc(T.professionHe)}</label><input type="text" id="f_profession_he" value="${esc(D.profession_he)}" maxlength="50">
+      <label>${esc(T.email)}</label><input type="email" id="f_email" value="${esc(D.email)}" maxlength="120" dir="ltr">
+      <label>${esc(T.birthday)}</label><input type="text" id="f_birthday" value="${esc(D.birthday)}" placeholder="15/06" maxlength="5" dir="ltr">
+      <label>${esc(T.whatsapp)}</label><input type="text" id="f_whatsapp" value="${esc(D.whatsapp)}" maxlength="40" dir="ltr">
+      <label>${esc(T.socials)}</label><div id="soc"></div>
+      <div class="row" style="margin-top:8px"><button class="sec" onclick="addSocial()">${esc(T.addSocial)}</button><button onclick="saveProfile()">${esc(T.save)}</button><span id="msg" class="muted"></span></div></div>
+    ${D.guest_link ? `<div class="card"><h2>${esc(T.guestLink)}</h2><div class="muted">${esc(T.guestHint)}</div><code dir="ltr">${esc(D.guest_link)}</code><button class="sec" onclick="copyLink()">${esc(T.copy)}</button></div>` : ''}
+    <div class="card"><h2>${esc(T.waiting)}</h2>${stageOf(others)}</div>
+    ${D.links.length ? `<div class="card"><h2>${esc(T.links)}</h2>${D.links.map(l => `<div><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)}</a></div>`).join('')}</div>` : ''}`;
+  renderSocials();
+}
+function renderSocials() {
+  document.getElementById('soc').innerHTML = socials.map((s, i) => `<div class="soc"><input type="text" value="${esc(s.platform)}" placeholder="${esc(T.platform)}" style="max-width:34%" oninput="socials[${i}].platform=this.value">
+    <input type="url" value="${esc(s.url)}" placeholder="https://" dir="ltr" oninput="socials[${i}].url=this.value"><button class="sec" onclick="socials.splice(${i},1);renderSocials()">×</button></div>`).join('');
+}
+function addSocial() { socials.push({ platform: '', url: '' }); renderSocials(); }
+const val = id => document.getElementById(id).value.trim();
+async function saveProfile() {
+  const msg = document.getElementById('msg');
+  const body = { name_he: val('f_name_he'), profession: val('f_profession'), profession_he: val('f_profession_he'), email: val('f_email'), birthday: val('f_birthday'), whatsapp: val('f_whatsapp'),
+    socials: socials.filter(s => s.platform && s.url) };
+  const r = await api('/profile', { method: 'PATCH', body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  msg.className = r.ok ? 'ok' : 'err'; msg.textContent = r.ok ? T.saved : (j.error || T.failed);
+}
+async function upload(field, input) {
+  if (!input.files[0]) return;
+  const fd = new FormData(); fd.append('file', input.files[0]);
+  const r = await api(`/${field}`, { method: 'POST', body: fd });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) { const el = document.getElementById(field === 'photo' ? 'ph' : 'lg'); el.src = j.url + '?' + Date.now(); el.style.visibility = 'visible'; }
+  else alert(j.error || T.failed);
+}
+async function markStep(id) { await api(`/steps/${id}/done`, { method: 'POST' }); await load(); }
+function copyLink() { navigator.clipboard.writeText(D.guest_link).then(() => alert(T.copied)); }
+load();
+</script>
+</body>
+</html>

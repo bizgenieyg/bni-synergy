@@ -170,6 +170,11 @@ function routeLetter(f, deps) {
   const { db } = deps;
   const groups = deps.groups.listGroups();
   const membersOf = gid => db.getActiveMembers(gid).filter(m => m.name_he);
+  // task 20: a candidate of the group (accepted, not yet a member) can invite guests too; his Hebrew name is the one he wrote on his page
+  const candidatesOf = gid => (db.db
+    ? db.db.prepare("SELECT id, name, name_he, phone FROM candidates WHERE group_id = ? AND status = 'candidate' AND archived_at IS NULL").all(gid)
+      .map(c => ({ ...c, name_he: c.name_he || c.name, candidate: true }))
+    : []);
 
   let group, legacy = false;
   if (!f.groupName) {
@@ -185,7 +190,8 @@ function routeLetter(f, deps) {
   }
   if (group.status !== 'active') return { ok: false, reason: 'group_inactive', groupId: group.id };
 
-  const inviter = matchInviter(f.invitedBy, membersOf(group.id));
+  let inviter = matchInviter(f.invitedBy, membersOf(group.id));
+  if (!inviter) inviter = matchInviter(f.invitedBy, candidatesOf(group.id));
   if (!inviter) {
     const elsewhere = groups.some(g => g.id !== group.id && matchInviter(f.invitedBy, membersOf(g.id)));
     return { ok: false, reason: elsewhere ? 'inviter_other_group' : 'inviter_not_found', groupId: group.id };
@@ -210,7 +216,7 @@ async function createGuestAndNotify(f, { group, inviter }, deps) {
     type: f.type, name: f.name, phone, invitedBy: inviter.name, meetingDate,
   };
   const base = {
-    ...info, groupName: f.groupName, groupId: group.id, inviterMemberId: inviter.id, email: f.email, company: f.company,
+    ...info, groupName: f.groupName, groupId: group.id, inviterMemberId: inviter.candidate ? null : inviter.id, inviterCandidateId: inviter.candidate ? inviter.id : null, email: f.email, company: f.company,
     profession: f.profession, invitedByRaw: f.invitedBy, dateFallback, mode: group.test_mode ? 'test' : 'prod',
   };
 
@@ -227,7 +233,7 @@ async function createGuestAndNotify(f, { group, inviter }, deps) {
     paid: isSub ? 1 : 0, paidAt: isSub ? new Date().toISOString() : null,
     waEnabled: phone ? 1 : 0, guestType: isSub ? 'sub' : 'guest', source: 'bni_email',
     needsReview: f.type && f.type !== 'אורח' && !isSub ? 1 : 0,
-    groupId: group.id, invitedByMemberId: inviter.id, prefillToken: token,
+    groupId: group.id, invitedByMemberId: inviter.candidate ? null : inviter.id, invitedByCandidateId: inviter.candidate ? inviter.id : null, prefillToken: token,
   });
   const created = { id, name: f.name, phone, specialty: f.profession, invitedBy: inviter.name, meetingDate, email, isSub, groupId: group.id };
   if (deps.afterCreate) {

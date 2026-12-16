@@ -149,21 +149,21 @@ function normalizePhone(phone) {
 function insertGuest({ name, phone, specialty, invitedBy, meetingDate, paid = 0, paidAt = null, email = '',
                        waEnabled = 1, source = '', needsReview = 0, guestType = 'guest',
                        groupId = DEFAULT_GROUP, invitedByMemberId = null, prefillToken = null,
-                       consentAt = null, consentVersion = null, imported = 0, attendance = '' }) {
+                       consentAt = null, consentVersion = null, imported = 0, attendance = '', candidateId = null, invitedByCandidateId = null }) {
   const id        = randomUUID();
   const createdAt = new Date().toISOString();
   db.prepare(`
     INSERT INTO guests
       (id, name, firstName, lastName, phone, specialty, invitedBy, meetingDate, paid, paidAt, createdAt, wa_enabled, email,
-       source, needs_review, guest_type, group_id, invited_by_member_id, prefill_token, consent_at, consent_version, imported, attendance)
-    VALUES (?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       source, needs_review, guest_type, group_id, invited_by_member_id, prefill_token, consent_at, consent_version, imported, attendance, candidate_id, invited_by_candidate_id)
+    VALUES (?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     name.trim(), normalizePhone(phone),
     (specialty || '').trim(), (invitedBy || '').trim(),
     meetingDate, paid, paidAt, createdAt, waEnabled, (email || '').trim(),
     source, needsReview ? 1 : 0, guestType === 'sub' ? 'sub' : 'guest',
-    groupId, invitedByMemberId, prefillToken, consentAt, consentVersion, imported ? 1 : 0, attendance || '',
+    groupId, invitedByMemberId, prefillToken, consentAt, consentVersion, imported ? 1 : 0, attendance || '', candidateId, invitedByCandidateId,
   );
   return id;
 }
@@ -312,12 +312,14 @@ function toggleWaEnabled(id) {
 
 // The inviter is read by ID (join); the old text stays only for rows without a match.
 // The API keeps the old `invitedBy` key (name) and adds `invitedByMemberId`.
-const GUEST_SELECT = `SELECT g.*, m.name AS _inviter_name FROM guests g LEFT JOIN members m ON m.id = g.invited_by_member_id`;
+const GUEST_SELECT = `SELECT g.*, m.name AS _inviter_name, c.name AS _cand_name FROM guests g LEFT JOIN members m ON m.id = g.invited_by_member_id
+  LEFT JOIN candidates c ON c.id = g.invited_by_candidate_id`;
 function withInviter(rows) {
-  return rows.map(({ _inviter_name, ...g }) => ({
+  return rows.map(({ _inviter_name, _cand_name, ...g }) => ({
     ...g,
-    invitedBy: _inviter_name || g.invitedBy,
+    invitedBy: _inviter_name || _cand_name || g.invitedBy,
     invitedByMemberId: g.invited_by_member_id ?? null,
+    invitedByCandidateId: g.invited_by_candidate_id ?? null,
   }));
 }
 
@@ -1022,6 +1024,7 @@ const migrationResult = groupsMigration.runMigration(db, {
 // Task 17c: retired settings are removed (see groupsMigration.dropRetiredSettings).
 groupsMigration.dropRetiredSettings(db);
 groupsMigration.ensureMailGroupSchema(db);
+require('./admissionSchema').ensureSchema(db);   // task 20: candidates, checklist, journal, outbox + guests.candidate_id / invited_by_candidate_id
 
 // Task 18: member passwords. The columns hold a scrypt hash and an HMAC lookup, never the password itself.
 // "next" is the slot of a password issued by "Forgot password?": it lives next to the old one until the first login with it.
@@ -1096,6 +1099,7 @@ for (const g of db.prepare('SELECT id, default_language FROM groups').all()) req
 const getFlag = key => { const r = db.prepare('SELECT value FROM platform_flags WHERE key = ?').get(key); return r ? r.value : ''; };
 const setFlag = (key, value) => db.prepare('INSERT INTO platform_flags (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
 groupsMigration.seedPositionsOnStart(db, path.join(__dirname, '..', 'scripts', 'positions-he.json'), { getFlag, setFlag });
+groupsMigration.seedAdmissionPositions(db, path.join(__dirname, '..', 'scripts', 'positions-he.json'), path.join(__dirname, '..', 'scripts', 'admission-assignments-group1.json'), { getFlag, setFlag });
 // A deactivated member loses the password (a re-activated one gets a new one): no stale secrets, no unique-index clashes.
 const SECRET_COLS = ['password_hash', 'password_lookup', 'password_next_hash', 'password_next_lookup', 'group_password_lookup', 'group_password_enc'];
 const CLEAR_PW_SQL = "password_hash = NULL, password_lookup = NULL, password_set_at = NULL, password_sent_at = NULL, password_next_hash = NULL, password_next_lookup = NULL, password_next_at = NULL";

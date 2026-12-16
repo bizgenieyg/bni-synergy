@@ -35,6 +35,46 @@
       "en": "Hospitality team",
       "grants_admin": false,
       "notify_unconfirmed": true
+    },
+    {
+      "key": "admission_committee",
+      "he": "ועדת קבלה",
+      "ru": "Приёмная комиссия",
+      "en": "Admission committee",
+      "grants_admin": false,
+      "admission": true
+    },
+    {
+      "key": "education_head",
+      "he": "אחראי/ת חינוך",
+      "ru": "Глава обучения",
+      "en": "Education head",
+      "grants_admin": false,
+      "admission": true
+    },
+    {
+      "key": "presentation_curator",
+      "he": "אחראי/ת מצגות",
+      "ru": "Куратор презентаций",
+      "en": "Presentation curator",
+      "grants_admin": false,
+      "admission": true
+    },
+    {
+      "key": "intro_curator",
+      "he": "אחראי/ת מצגות 30 שניות",
+      "ru": "Куратор 30-сек презентаций",
+      "en": "30-second presentation curator",
+      "grants_admin": false,
+      "admission": true
+    },
+    {
+      "key": "admission_coordinator",
+      "he": "אחראי/ת קליטת חברים חדשים",
+      "ru": "Куратор приёма новых участников",
+      "en": "New member admission coordinator",
+      "grants_admin": false,
+      "admission": true
     }
   ],
   "assignments": [

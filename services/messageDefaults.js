@@ -240,6 +240,63 @@ const TEMPLATES = {
 Вход: {login_link}
 
 Не пересылайте пароль за пределы группы.`,
+    candidate_payment: `Шалом, {guest_first_name}! 👋
+
+Вы записаны на встречу {group_name}: {meeting_weekday}, {meeting_date}[[ в {meeting_time}]].
+
+[[💳 Оплата участия[[ ({payment_amount}₪)]]:
+{payment_url}]]`,
+    candidate_approved: `Шалом, {candidate_first_name}! 🎉
+
+Ваша заявка на вступление в {group_name} одобрена.
+
+Это ваша личная страница кандидата: заполните свои данные, следите за ходом приёма и отмечайте свои шаги:
+{candidate_page_link}
+
+Ссылка личная, не передавайте её другим людям.`,
+    admission_step: `{step_text}
+
+👤 {candidate_name} ({candidate_phone})
+⏰ Срок: {deadline}
+🔗 {checklist_link}`,
+    admission_reminder: `⏰ Напоминание: срок шага приёма истёк.
+
+{step_action}
+
+👤 {candidate_name}
+⏰ Срок был: {deadline}
+🔗 {checklist_link}`,
+    admission_escalation: `⚠️ Шаг приёма не выполнен вовремя.
+
+{step_action}
+
+👤 {candidate_name}
+Ответственный: {responsible_name}
+⏰ Срок был: {deadline}
+🔗 {checklist_link}`,
+    admission_step_done: `✅ Шаг приёма выполнен ({done_by}).
+
+{step_action}
+
+👤 {candidate_name}
+🔗 {checklist_link}`,
+    admission_no_responsible: `❗ У шага приёма нет ответственного.
+
+{step_action}
+
+👤 {candidate_name}
+🔗 {checklist_link}
+
+Назначьте ответственного в чек-листе приёма.`,
+    admission_ceremony_failed: `❗ Церемония {candidate_name} {ceremony_date} не засчитана: гостей {guests_count} из {required_guests}, назначьте новый день приёма.
+
+🔗 {checklist_link}`,
+    admission_member_welcome: `Добро пожаловать в {group_name}, {member_first_name}! 🎉
+
+Теперь вы участник группы.[[
+
+Полезные ссылки:
+{links}]]`,
   },
   he: {
     guest_registration: `שלום {guest_first_name}! 👋
@@ -464,6 +521,63 @@ const TEMPLATES = {
 כניסה: {login_link}
 
 אל תעביר את הסיסמה מחוץ לקבוצה.`,
+    candidate_payment: `שלום {guest_first_name}! 👋
+
+נרשמת לפגישה של {group_name}: {meeting_weekday}, {meeting_date}[[ בשעה {meeting_time}]].
+
+[[💳 תשלום עבור ההשתתפות[[ ({payment_amount}₪)]]:
+{payment_url}]]`,
+    candidate_approved: `שלום {candidate_first_name}! 🎉
+
+הבקשה שלך להצטרף ל-{group_name} אושרה.
+
+זהו הדף האישי שלך כמועמד: מלא/י את הפרטים, עקוב/י אחר מהלך הקבלה וסמן/י את הצעדים שלך:
+{candidate_page_link}
+
+הקישור אישי, אין להעביר אותו לאחרים.`,
+    admission_step: `{step_text}
+
+👤 {candidate_name} ({candidate_phone})
+⏰ מועד אחרון: {deadline}
+🔗 {checklist_link}`,
+    admission_reminder: `⏰ תזכורת: המועד של שלב הקבלה חלף.
+
+{step_action}
+
+👤 {candidate_name}
+⏰ המועד היה: {deadline}
+🔗 {checklist_link}`,
+    admission_escalation: `⚠️ שלב בקבלה לא בוצע בזמן.
+
+{step_action}
+
+👤 {candidate_name}
+אחראי/ת: {responsible_name}
+⏰ המועד היה: {deadline}
+🔗 {checklist_link}`,
+    admission_step_done: `✅ שלב בקבלה בוצע ({done_by}).
+
+{step_action}
+
+👤 {candidate_name}
+🔗 {checklist_link}`,
+    admission_no_responsible: `❗ לשלב בקבלה אין אחראי/ת.
+
+{step_action}
+
+👤 {candidate_name}
+🔗 {checklist_link}
+
+יש למנות אחראי/ת ברשימת הקבלה.`,
+    admission_ceremony_failed: `❗ הטקס של {candidate_name} ב-{ceremony_date} לא נספר: {guests_count} אורחים מתוך {required_guests}. יש לקבוע יום קבלה חדש.
+
+🔗 {checklist_link}`,
+    admission_member_welcome: `ברוכים הבאים ל-{group_name}, {member_first_name}! 🎉
+
+עכשיו את/ה חבר/ת הקבוצה.[[
+
+קישורים שימושיים:
+{links}]]`,
   },
 };
 
@@ -491,6 +605,16 @@ const KEYS = {
   password_group:         { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
   password_admin_welcome: { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
   password_group_changed: { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
+  // Task 20 (admission of a new member). Not "locked": the group may switch a message off, except where the process cannot work without it.
+  candidate_payment:      { to: 'guest',       vars: [...GUEST, 'group_name', ...MEET, 'payment_url', 'payment_amount'], required: ['payment_url'] },
+  candidate_approved:     { to: 'candidate',   vars: ['candidate_name', 'candidate_first_name', 'group_name', 'candidate_page_link'], required: ['candidate_page_link'], locked: FIXED },
+  admission_step:         { to: 'members',     vars: ['step_text', 'candidate_name', 'candidate_phone', 'deadline', 'checklist_link', 'group_name'], required: ['step_text'] },
+  admission_reminder:     { to: 'members',     vars: ['step_action', 'candidate_name', 'deadline', 'checklist_link', 'group_name'] },
+  admission_escalation:   { to: 'members',     vars: ['step_action', 'candidate_name', 'responsible_name', 'deadline', 'checklist_link', 'group_name'] },
+  admission_step_done:    { to: 'members',     vars: ['step_action', 'candidate_name', 'done_by', 'checklist_link', 'group_name'] },
+  admission_no_responsible: { to: 'members',   vars: ['step_action', 'candidate_name', 'checklist_link', 'group_name'] },
+  admission_ceremony_failed: { to: 'members',  vars: ['candidate_name', 'ceremony_date', 'guests_count', 'required_guests', 'checklist_link', 'group_name'], locked: FIXED },
+  admission_member_welcome: { to: 'members',   vars: ['member_name', 'member_first_name', 'group_name', 'links'] },
 };
 // The group's own messages (services/customMessages.js): to the guests of the nearest meeting, with these placeholders
 const CUSTOM = { to: 'guest', vars: [...GUEST, 'group_name', ...MEET, ...PLACE, 'payment_url', 'payment_amount'] };
@@ -520,8 +644,12 @@ const SCHEDULE = {
   'birthdays':           { msg: 'birthday',           kind: 'daily',  time: '09:00' },
 };
 
+// A candidate (task 20) is registered as a guest of every meeting while his application / process runs. Of all the guest messages he gets
+// ONLY these two (everything else - registration, guide, catalog, Facebook, voting notice, own mailings ... - is suppressed).
+const CANDIDATE_GUEST_ALLOWED = ['candidate_payment', 'confirmation'];
+
 const setFor = language => TEMPLATES[language] || TEMPLATES.ru;
 const systemFor = language => SYSTEM[language] || SYSTEM.ru;
 const defaultBody = (language, key) => (setFor(language))[key];
 
-module.exports = { TEMPLATES, KEYS, CUSTOM, SYSTEM, SCHEDULE, setFor, systemFor, defaultBody };
+module.exports = { TEMPLATES, KEYS, CUSTOM, CANDIDATE_GUEST_ALLOWED, SYSTEM, SCHEDULE, setFor, systemFor, defaultBody };

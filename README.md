@@ -347,3 +347,16 @@ Every WhatsApp text and the time of every automatic mailing is data of a group, 
 
 **Positions seed.** `scripts/positions-he.json` assigns people only once, into a database where nobody holds a position yet. Later restarts only
 add missing positions: an assignment removed or changed by an admin stays so.
+
+## Admission of a new member (task 20)
+
+Tab «Приём участников»: guest card → button «Подал заявку» → applicant → «Принять» → candidate (personal page, checklist) → joining is automatic.
+
+- **Tables** (`services/admissionSchema.js`): `candidates`, `admission_stages`, `admission_steps`, `admission_links` (the constructor, per group), `candidate_steps` (a snapshot of the checklist at acceptance), `candidate_events` (journal), `admission_outbox` (messages to send). `guests.candidate_id` / `guests.invited_by_candidate_id` link guests.
+- **Engine** `services/admission.js`; API `services/admissionApi.js` (`/api/admission/*`, staff) and the public personal page (`/candidate?t=<token>`, `/api/candidate-page/:token/*`, the token is the only key; valid while the process runs).
+- **Standard checklist** `services/admissionDefaults.js` (ru, Hebrew draft) is copied to a group once; after that the group edits it in the constructor. «Сбросить к шаблону» needs a confirmation.
+- **Candidate as a guest**: registered for every meeting with the inviter «BNI». Only the keys of `CANDIDATE_GUEST_ALLOWED` (`candidate_payment`, `confirmation`) reach him; all other guest messages (registration, guide, catalog, voting, contacts, own messages) are suppressed. The consent rule of 17d stays.
+- **Joining**: the day after the ceremony day (from the sending hour) the system counts the candidate's guests for that day: ≥ `admission_required_guests` (default 2) with the first visit (counter of task 14 = 1), not cancelled (`confirmed ≠ -1`), an explicit `attendance` mark is honoured. Fulfilled → active member, guests move to him, group password and links are sent. Not fulfilled → the head of the group, admins and the coordinator are told.
+- **Permissions**: the group password may apply, accept, reject, stop, mark, choose day/mentor/function. Constructor, unmarking, restoring, manual joining and starting a process for an existing member are admin-only.
+- **Group settings**: `admission_send_time` (default 09:00). Reminder: 1 day after the deadline to the responsible; 2 days — to admins and the coordinator, once per step. Archive: joined and all marked, or 30 days after joining.
+- Deep link to a candidate's checklist: `/admin?group=<slug>#admission-<id>`.

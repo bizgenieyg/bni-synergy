@@ -31,6 +31,13 @@ const PUBLIC_ROUTES = [
   ['GET',   '/api/members/:num'],
   ['GET',   '/api/members/:num/photo'],
   ['GET',   '/api/members/:num/socials'],
+  // the personal page of a candidate (task 20): the long random token in the link is the only key
+  ['GET',   '/api/candidate-page/:token'],
+  ['PATCH', '/api/candidate-page/:token/profile'],
+  ['POST',  '/api/candidate-page/:token/photo'],
+  ['POST',  '/api/candidate-page/:token/logo'],
+  ['POST',  '/api/candidate-page/:token/steps/:sid/done'],
+  ['POST',  '/api/candidate-page/:token/steps/:sid/sub'],
   // guest.html shows the presentation of the day
   ['GET',  '/api/presentations/:date'],
 ].map(([method, path]) => ({

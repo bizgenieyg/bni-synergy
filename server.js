@@ -175,6 +175,27 @@ const passwordMailer = require('./services/passwordMailer').createPasswordMailer
   pauses: { message: scaled([10_000, 50_000]), batch: scaled([300_000, 600_000]) },
 });
 
+// ─── Admission of new members (task 20): application -> candidate -> member (services/admission*.js) ───
+const admissionChecklist = require('./services/admissionChecklist').createChecklist({ db: db.db, groups });
+const admission = require('./services/admission').createAdmission({
+  db: db.db, store: db, groups, messages, checklist: admissionChecklist, baseUrl: PUBLIC_BASE,
+  // through the WhatsApp session of the group, one message after another with pauses (like the mailings); test_mode (letters only) does not apply
+  send: async (gid, phone, text) => {
+    const g = groups.getGroup(gid);
+    if (!g || g.status !== 'active') throw new Error('the group is not active');
+    return waFor(gid).sendMessage(phone, text);
+  },
+  sendGuest: async (gid, guest, text) => {                  // the consent gate of the guest messages (17d) applies
+    const g = groups.getGroup(gid);
+    if (!g || g.status !== 'active') throw new Error('the group is not active');
+    return waFor(gid).sendToGuest(guest, text);
+  },
+  sendGroupPassword: async (gid, memberId) => {              // mechanism of task 18: the new member gets the password of the group
+    const out = await passwordMailer.sendGroupTo(gid, memberId);
+    if (out && out.error) console.error(`[Admission] group ${gid}: group password for member ${memberId}: ${out.error}`);
+  },
+});
+
 app.get('/api/auth/groups', (req, res) => {
   res.json(groups.listGroups().filter(g => g.status === 'active').map(g => ({ id: g.id, slug: g.slug, name: g.name, default_language: g.default_language })));
 });
@@ -340,7 +361,15 @@ const MEMBER_WRITES = [
   ['PUT',    /^\/api\/members\/\d+\/socials$/],
   ['POST',   /^\/api\/members\/\d+\/photo$/],
   ['POST',   /^\/api\/members\/\d+\/group-password\/send$/],
-  ['POST',   /^\/api\/meeting-stats$/],     // Group Value: somebody enters the numbers during the meeting; deleting stays with admins
+  ['POST',   /^\/api\/meeting-stats$/],
+  // admission of new members (task 20): the committee works with the group password; the constructor, unmarking, restoring, manual joining stay with admins
+  ['POST',   /^\/api\/admission\/apply$/],
+  ['POST',   /^\/api\/admission\/candidates\/\d+\/(accept|reject|stop)$/],
+  ['PATCH',  /^\/api\/admission\/candidates\/\d+\/profile$/],
+  ['PUT',    /^\/api\/admission\/candidates\/\d+\/(ceremony|mentor)$/],
+  ['PUT',    /^\/api\/admission\/candidates\/\d+\/steps\/\d+\/position$/],
+  ['POST',   /^\/api\/admission\/candidates\/\d+\/steps\/\d+\/(done|sub)$/],
+  ['POST',   /^\/api\/admission\/preview$/],     // Group Value: somebody enters the numbers during the meeting; deleting stays with admins
 ];
 app.use('/api', (req, res, next) => {
   const id = auth.identify(req);
@@ -369,12 +398,15 @@ app.use('/api', (req, res, next) => {
 app.get('/guest', (req, res) => {
   const ref = req.query.ref || '';
   let invitedByName = ref;
+  const cref = req.query.cref ? admission.byGuestCode(String(req.query.cref)) : null;     // the personal guest link of a candidate (task 20)
+  if (cref) invitedByName = cref.name;
   if (/^\d+$/.test(ref)) {
     const m = db.db.prepare('SELECT name FROM members WHERE id = ?').get(Number(ref));
     if (m) invitedByName = m.name;
   }
   let gid = GROUP1; // legacy link without group/ref means group 1
-  if (/^\d+$/.test(ref) && groups.groupOfMember(Number(ref))) gid = groups.groupOfMember(Number(ref));
+  if (cref) gid = cref.group_id;
+  else if (/^\d+$/.test(ref) && groups.groupOfMember(Number(ref))) gid = groups.groupOfMember(Number(ref));
   else if (req.query.group !== undefined) {
     const g = groups.getGroupBySlug(req.query.group);
     if (!g) return res.status(404).type('text').send('Group not found');
@@ -438,6 +470,13 @@ app.post('/api/register', async (req, res) => {
     const m = db.getAllMembers(gid).find(x => x.name.trim() === invitedBy.trim()); // exact match only
     if (m) invitedByMemberId = m.id;
   }
+  // the personal link of a candidate: the inviter is the candidate (task 20); the group is his group
+  let invitedByCandidateId = null;
+  if (req.body.invitedByCandidateCode) {
+    const cand = admission.byGuestCode(String(req.body.invitedByCandidateCode));
+    if (!cand) return res.status(400).json({ error: 'The invitation link is not valid any more' });
+    invitedByCandidateId = cand.id; invitedByMemberId = null; invitedBy = cand.name; gid = cand.group_id;
+  }
 
   if (!name || !phone) {
     return res.status(400).json({ error: 'Имя и телефон обязательны' });
@@ -480,7 +519,7 @@ app.post('/api/register', async (req, res) => {
       paid:   isSub ? 1 : 0,
       paidAt: isSub ? new Date().toISOString() : null,
       guestType: isSub ? 'sub' : 'guest',
-      groupId: gid, invitedByMemberId, consentAt, consentVersion: CONSENT_VERSION,
+      groupId: gid, invitedByMemberId, invitedByCandidateId, consentAt, consentVersion: CONSENT_VERSION,
     });
 
     // 2. Google Sheets — non-blocking (a guest from a letter already has its row)
@@ -934,6 +973,26 @@ async function sendTestToSelf(req, res, build) {
 app.post('/api/messages/:key/test', (req, res) => sendTestToSelf(req, res, gid => messages.testText(gid, req.params.key, (req.body || {}).body)));
 
 // ─── The group's own messages to guests (services/customMessages.js). Same rights as above: admins and the owner write. ───
+// Task 20: the staff API of the admission process and the PUBLIC personal page of a candidate (the long token in the link is the key)
+const candidateUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, UPLOADS_DIR),
+    filename: (req, file, cb) => cb(null, `cand_${req.cand.id}_${req.fileField}_${crypto.randomBytes(4).toString('hex')}${file.mimetype === 'image/png' ? '.png' : '.jpg'}`),
+  }),
+  limits: { fileSize: 2 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => cb(null, ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)),
+});
+const admissionApi = require('./services/admissionApi');
+app.use('/api/admission', admissionApi.createStaffRouter({ admission, checklist: admissionChecklist, actorOf, identify: auth.identify }));
+const candPage = admissionApi.createPageHandlers({ admission });
+app.get('/api/candidate-page/:token', candPage.open, candPage.page);
+app.patch('/api/candidate-page/:token/profile', candPage.open, candPage.profile);
+app.post('/api/candidate-page/:token/photo', candPage.open, candPage.setField('photo'), candidateUpload.single('file'), candPage.file('photo'));
+app.post('/api/candidate-page/:token/logo', candPage.open, candPage.setField('logo'), candidateUpload.single('file'), candPage.file('logo'));
+app.post('/api/candidate-page/:token/steps/:sid/done', candPage.open, candPage.done);
+app.post('/api/candidate-page/:token/steps/:sid/sub', candPage.open, candPage.sub);
+app.get('/candidate', (req, res) => res.set({ 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }).sendFile(path.join(__dirname, 'public', 'candidate.html')));
+
 const customMessages = require('./services/customMessages').createCustomMessages({ db: db.db, groups });
 const customView = (gid, m) => {
   const g = groups.getGroup(gid);
@@ -1239,7 +1298,7 @@ app.post('/api/voting/open', (req, res) => {
 
   const votingMsg = messages.votingOpenGuest(gid);
 
-  const guestsForVoting = db.getGuestsByDate(meetingDate, gid).filter(g => g.wa_enabled === 1 && g.waSent === 1);
+  const guestsForVoting = db.getGuestsByDate(meetingDate, gid).filter(g => g.wa_enabled === 1 && g.waSent === 1 && !g.candidate_id);   // a candidate (task 20) gets no notice, but votes
   if (votingMsg && guestsForVoting.length) {
     waFor(gid).sendWithDelay(guestsForVoting, () => votingMsg)
       .catch(err => console.error('[Voting/open] individual notify failed:', err.message));
@@ -1649,6 +1708,7 @@ const scheduler = require('./services/groupScheduler').createGroupScheduler({
     const id = require('./services/customMessages').idOfJob(key);
     return id === null ? null : (g, { meetingDate }) => customMessages.run(g, id, meetingDate, { whatsapp: waFor(g.id), messages });
   },
+  ticks: [g => admission.tick(g)],                                                 // admission of new members (task 20): due messages, reminders, the check after the ceremony day
   store: scheduleStore,                                                            // journal job_runs: one run per job and meeting
   jobs: {
     'confirmation-wave-1': g => wavesFor(g.id).runConfirmationWave(1),

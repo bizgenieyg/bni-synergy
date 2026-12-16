@@ -361,6 +361,7 @@
 
     const params     = new URLSearchParams(location.search);
     const refParam   = params.get('ref');
+    const crefParam  = params.get('cref');   // task 20: the personal guest link of a candidate (the inviter is the candidate)
     const typeParam  = params.get('type'); // 'guest' | 'sub'
     const _rawDate   = params.get('date');
     const dateParam  = (_rawDate && /^\d{2}\/\d{2}\/\d{2}$/.test(_rawDate)) ? _rawDate : null;
@@ -396,9 +397,10 @@
     const resolvedRef = (typeof window.__REF_NAME__ !== 'undefined' && window.__REF_NAME__)
       ? window.__REF_NAME__
       : (refParam ? decodeURIComponent(refParam) : '');
+    const hasInviter = !!(refParam || crefParam);
 
     // ── Handle ?ref= ──────────────────────────────────────────────────────────
-    if (refParam) {
+    if (hasInviter) {
       document.getElementById('invitedByGroup').style.display = 'none';
       document.getElementById('refBadgeGroup').style.display  = 'block';
       document.getElementById('refBadgeText').textContent     = resolvedRef;
@@ -498,7 +500,7 @@
       const phone     = document.getElementById('phone').value.trim();
       const email     = document.getElementById('email').value.trim();
       const specialty = document.getElementById('specialty').value.trim();
-      const invitedBy = refParam
+      const invitedBy = hasInviter
         ? resolvedRef
         : document.getElementById('invitedBy').value.trim();
 
@@ -546,6 +548,7 @@
           body:    JSON.stringify({
             name, phone, email, specialty, invitedBy,
             invitedByMemberId: (refParam && /^\d+$/.test(refParam)) ? Number(refParam) : null,
+            invitedByCandidateCode: crefParam || null,
             type: typeParam || 'guest',
             meetingDate: dateParam || '',
             consent: true,                       // the checked box above; the server refuses a form without it

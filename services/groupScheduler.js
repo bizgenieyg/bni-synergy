@@ -7,7 +7,7 @@
 
 const sched = require('./messageSchedule');
 
-function createGroupScheduler({ listGroups, getRules, jobs, resolveJob = () => null, store, now = () => new Date(), log = console.log, logError = console.error, windowMs = 5 * 60_000 }) {
+function createGroupScheduler({ listGroups, getRules, jobs, resolveJob = () => null, ticks = [], store, now = () => new Date(), log = console.log, logError = console.error, windowMs = 5 * 60_000 }) {
   const skipLogged = new Set();
 
   async function runOne(group, jobKey, meetingDate) {
@@ -33,6 +33,8 @@ function createGroupScheduler({ listGroups, getRules, jobs, resolveJob = () => n
         if (!skipLogged.has(k)) { skipLogged.add(k); log(`[Cron] group ${group.id} (${group.slug}) is in setup: jobs skipped`); }
         continue;
       }
+      // work that is not a mailing of the schedule (idempotent by itself): the admission of new members
+      for (const fn of ticks) started.push(Promise.resolve().then(() => fn(group, t)).catch(err => logError(`[Cron] group ${group.id} (${group.slug}) tick failed: ${err.message}`)));
       let rules;
       try { rules = getRules(group.id); } catch (err) { logError(`[Cron] group ${group.id}: cannot read the schedule: ${err.message}`); continue; }
       for (const rule of rules) {

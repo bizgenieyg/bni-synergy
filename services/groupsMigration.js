@@ -355,8 +355,38 @@ function seedPositionsOnStart(db, file, { getFlag, setFlag, groupId = DEFAULT_GR
   return out;
 }
 
+// Task 20: the five positions of the admission process are added to EVERY group once (a new group gets them from the dictionary),
+// and the people of group 1 who hold them are assigned once, by the names of the data file. Nobody is guessed: a name that does not
+// match exactly ONE active member of the group goes to the log. The existing positions of these members stay.
+const ADMISSION_POSITIONS_FLAG = 'admission_positions_added';
+const ADMISSION_ASSIGN_FLAG = 'admission_assignments_seeded';
+function seedAdmissionPositions(db, positionsFile, assignmentsFile, { getFlag, setFlag, groupId = DEFAULT_GROUP_ID, log = console.log }) {
+  const out = { positions: 0, assigned: 0, unmatched: [] };
+  if (!fs.existsSync(positionsFile)) return out;
+  if (!getFlag(ADMISSION_POSITIONS_FLAG)) {
+    const list = (JSON.parse(fs.readFileSync(positionsFile, 'utf8')).positions || []).filter(p => p.admission);
+    for (const g of db.prepare('SELECT id FROM groups').all()) out.positions += seedPositions(db, { positions: list }, { groupId: g.id, log }).positions;
+    setFlag(ADMISSION_POSITIONS_FLAG, '1');
+  }
+  if (!getFlag(ADMISSION_ASSIGN_FLAG) && fs.existsSync(assignmentsFile) && db.prepare('SELECT 1 FROM groups WHERE id = ?').get(groupId)) {
+    const data = JSON.parse(fs.readFileSync(assignmentsFile, 'utf8'));
+    const members = db.prepare('SELECT id, name FROM members WHERE group_id = ? AND active = 1').all(groupId);
+    const insAssign = db.prepare('INSERT OR IGNORE INTO member_positions (member_id, position_id, group_id, is_head) VALUES (?, ?, ?, ?)');
+    for (const a of data.assignments || []) {
+      const pos = db.prepare('SELECT id FROM positions WHERE group_id = ? AND code = ?').get(groupId, a.position);
+      const hits = a.name_ru ? members.filter(m => norm(m.name) === norm(a.name_ru))
+        : a.surname ? members.filter(m => norm(m.name).split(' ').includes(norm(a.surname))) : [];
+      if (!pos || hits.length !== 1) { out.unmatched.push({ ...a, reason: !pos ? 'unknown position' : hits.length ? 'ambiguous' : 'no member' }); continue; }
+      out.assigned += insAssign.run(hits[0].id, pos.id, groupId, a.is_head ? 1 : 0).changes;
+    }
+    if (out.unmatched.length) log('[Positions] admission: not matched (not guessed): ' + out.unmatched.map(a => `${a.name_ru || a.surname} → ${a.position} (${a.reason})`).join('; '));
+    setFlag(ADMISSION_ASSIGN_FLAG, '1');
+  }
+  return out;
+}
+
 module.exports = {
-  seedPositionsOnStart,
+  seedPositionsOnStart, seedAdmissionPositions,
   DEFAULT_GROUP_ID, SCHEMA_VERSION, LEGACY_PAYBOX_LINK, GROUP_SETTING_KEYS, GROUP_SETTING_DEFAULTS, moveSettingsToGroup, dropRetiredSettings, RETIRED_KEYS, ensureMailGroupSchema, runMigration, needsMigration, backupBeforeMigration,
   seedPositions, seedPositionsFromFile, fillInvitedByIds, hasColumn, hasTable,
 };

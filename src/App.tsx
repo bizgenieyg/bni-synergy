@@ -6,7 +6,7 @@ import {
   Plus, Trash2, Edit2, Check, X, Search, Download, Send, Phone,
   ShieldCheck, MessageCircle, UserCheck, Loader2, TrendingUp,
   DollarSign, Handshake, Trophy, CheckCircle2, Presentation,
-  Instagram, Linkedin, Facebook, Globe, Upload, Camera, MessageSquare, Calendar, Menu, Settings, Mail, KeyRound
+  Instagram, Linkedin, Facebook, Globe, Upload, Camera, MessageSquare, Calendar, Menu, Settings, Mail, KeyRound, ClipboardList
 } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
 import confetti from 'canvas-confetti'
@@ -14,6 +14,7 @@ import { clsx } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { motion, AnimatePresence } from 'framer-motion'
 import { pickDefaultMeeting } from './pickMeeting'
+import AdmissionSection, { ApplyButton } from './Admission'
 
 const cn = (...args: Parameters<typeof clsx>) => twMerge(clsx(...args))
 const RED = '#dc2626'
@@ -37,6 +38,7 @@ interface Guest {
   source?: string
   needs_review?: number
   guest_type?: string
+  candidate_id?: number | null
   visits12m?: number
   visitsAll?: number
 }
@@ -135,7 +137,7 @@ interface Presentation {
   status?: string
 }
 
-type Section = 'dashboard' | 'guests' | 'members' | 'voting' | 'group-value' | 'presentations' | 'group-settings' | 'mail-review' | 'messages'
+type Section = 'dashboard' | 'guests' | 'members' | 'voting' | 'group-value' | 'presentations' | 'group-settings' | 'mail-review' | 'messages' | 'admission'
 type Period = 'week' | 'month' | 'quarter' | 'year' | 'all'
 
 // ─── API helpers ────────────────────────────────────────────────────────────
@@ -342,6 +344,7 @@ function Sidebar({ section, collapsed, onNav, onCollapse, onLogout, wahaOk, onWa
     { id: 'voting',        label: t('nav.voting'),           icon: <Vote size={18} /> },
     { id: 'group-value',   label: 'Group Value',             icon: <TrendingUp size={18} /> },
     { id: 'presentations', label: t('nav.presentations'),    icon: <Presentation size={18} /> },
+    { id: 'admission',     label: t('admission.tab'),        icon: <ClipboardList size={18} /> },
     { id: 'mail-review',   label: t('ui.mailReview'),        icon: <Mail size={18} /> },
     { id: 'messages',      label: t('msg.tab'),              icon: <MessageSquare size={18} /> },
     { id: 'group-settings', label: t('ui.groupSettings'),     icon: <Settings size={18} /> },
@@ -1330,6 +1333,10 @@ function GuestsSection() {
     return <span className="text-xs text-gray-400 whitespace-nowrap">⏳ {t('ui.confirmedNo')}</span>
   }
 
+  // one button on the guest card (task 20): the guest has handed in the application to join (pressed by the head of the admission committee)
+  const applyBtn = (g: Guest) => (g.candidate_id || g.guest_type === 'sub' || !g.phone) ? null
+    : <ApplyButton api={api} guestId={g.id} name={g.name} onDone={(m, ok) => { setToastMsg(m); setTimeout(() => setToastMsg(''), 4000); if (ok) mutateGuests(gs => gs.map(x => x.id === g.id ? { ...x, candidate_id: -1 } : x)) }} />
+
   const waButton = (g: Guest, extra: string) => ro ? (
     <span className={cn('px-2 py-1 rounded-full text-xs font-medium', extra, g.wa_enabled ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500')}>
       {g.wa_enabled ? t('guests.waOn') : t('guests.waOff')}
@@ -1576,6 +1583,7 @@ function GuestsSection() {
                   {waButton(g, 'min-h-[44px] px-4')}
                   {confirmBadge(g)}
                   {payCell(g, 'min-h-[44px] min-w-[44px]')}
+                  {applyBtn(g)}
                   {!ro && <button onClick={() => setDeleteConfirm(g)} title={t('ui.deleteGuest')}
                     className="ml-auto min-h-[44px] min-w-[44px] flex items-center justify-center text-gray-300 hover:text-red-500">
                     <Trash2 size={16} />
@@ -1613,7 +1621,7 @@ function GuestsSection() {
                   </td>
                   <td className="px-4 py-3 text-gray-500 hidden md:table-cell">{specialtyCell(g)}</td>
                   <td className="px-4 py-3 text-gray-500 hidden md:table-cell">{g.invitedBy}</td>
-                  <td className="px-4 py-3">{typeBadge(g)}</td>
+                  <td className="px-4 py-3">{typeBadge(g)} {applyBtn(g)}</td>
                   <td className="px-4 py-3 text-gray-500 whitespace-nowrap" title={t('ui.visitsHint')}>{visitsCell(g)}</td>
                   <td className="px-4 py-3">{waButton(g, '')}</td>
                   <td className="px-4 py-3">{confirmBadge(g)}</td>
@@ -3713,7 +3721,10 @@ function AdminApp({ owner }: { owner?: OwnerOpen }) {
     current, reload: reloadGroups, owner: !!owner, back: owner ? owner.back : () => {},
   }), [current, reloadGroups, owner])
 
-  const [section, setSection] = useState<Section>(owner ? owner.section : 'dashboard')
+  // a link from a WhatsApp message to a candidate's checklist: /admin?group=<slug>#admission-<id>
+  const hashAdmission = /^#admission-(\d+)$/.exec(window.location.hash)
+  const [admissionFocus] = useState<number | null>(hashAdmission ? Number(hashAdmission[1]) : null)
+  const [section, setSection] = useState<Section>(owner ? owner.section : hashAdmission ? 'admission' : 'dashboard')
   const [collapsed, setCollapsed] = useState(false)
   const [inviteForDashboard, setInviteForDashboard] = useState(false)
   const [nextMeeting, setNextMeeting] = useState('')
@@ -3771,6 +3782,7 @@ function AdminApp({ owner }: { owner?: OwnerOpen }) {
     'group-value': <GroupValueSection />,
     presentations: <PresentationsSection />,
     'mail-review': <MailReviewSection />,
+    admission:     <AdmissionSection api={api} readOnly={me?.role === 'member'} isAdmin={me?.role !== 'member'} focusId={admissionFocus} />,
     messages:      <MessagesSection />,
     'group-settings': <GroupSettingsSection />,
   }

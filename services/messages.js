@@ -182,7 +182,9 @@ function createMessages({ db, groups, publicBase = 'https://bnisynergy.biz', nex
   };
 
   // The group's own message (services/customMessages.js): for one guest, and its preview on the example data
-  const custom = (gid, body, guest, meetingDate) =>
+  // A candidate (a guest row with candidate_id, task 20) gets only the messages of CANDIDATE_GUEST_ALLOWED: every other guest message is null (= not sent)
+  const guestAllowed = (guest, key) => !(guest && guest.candidate_id) || defaults.CANDIDATE_GUEST_ALLOWED.includes(key);
+  const custom = (gid, body, guest, meetingDate) => !guestAllowed(guest, 'custom') ? null :
     render(body, { ...groupVars(gid, meetingDate), ...guestVars(guest) }, { meetingType: (group(gid) || {}).meeting_type });
   function customPreview(gid, body) {
     const bad = validate('custom', body, defaults.CUSTOM);
@@ -225,19 +227,19 @@ function createMessages({ db, groups, publicBase = 'https://bnisynergy.biz', nex
   const speakerOf = presenter => (presenter && presenter.member_name ? `${presenter.member_name}${presenter.member_profession ? ' — ' + presenter.member_profession : ''}` : '');
   const registration = (gid, { guestName, isSub, meetingDate, presenter }) =>
     build(gid, isSub ? 'guest_registration_sub' : 'guest_registration', { ...guestVars({ name: guestName }), meetingDate, speaker: speakerOf(presenter) });
-  const confirmation = (gid, guest, meetingDate) =>
+  const confirmation = (gid, guest, meetingDate) => !guestAllowed(guest, 'confirmation') ? null :
     build(gid, 'confirmation', { ...guestVars(guest), meetingDate, confirm_link: `${publicBase}/confirm?id=${guest.id}&group=${encodeURIComponent((group(gid) || {}).slug || '')}` });
   const mailNotice = (gid, { memberName, guestName, meetingDate }) =>
     build(gid, 'mail_notice', { inviter_name: memberName || '', guest_name: guestName || '—', meetingDate });
   const mailInvite = (gid, { name, meetingDate, token }) =>
     build(gid, 'mail_invite', { guest_name: name || '', guest_first_name: name ? firstName(name) : '', meetingDate,
       form_link: `${publicBase}/guest?group=${encodeURIComponent((group(gid) || {}).slug || '')}${token ? '&p=' + token : ''}` });
-  const guide = (gid, guest) => build(gid, 'guest_guide', guestVars(guest));
+  const guide = (gid, guest) => (guestAllowed(guest, 'guest_guide') ? build(gid, 'guest_guide', guestVars(guest)) : null);
   const votingOpenGuest = gid => build(gid, 'voting_open_guest', { vote_link: link(gid, '/voting') });
   const votingOpenGroup = gid => build(gid, 'voting_open_group', { vote_link: link(gid, '/voting') });
-  const votingBroadcast = (gid, guest, voteLink) => buildVariant(gid, 'voting', { ...guestVars(guest), vote_link: voteLink });
-  const contactsBroadcast = (gid, guest, contacts) => buildVariant(gid, 'contacts', { ...guestVars({ name: ((guest && guest.name) || '').split(' ')[0] }), contacts });
-  const catalog = (gid, guest) => build(gid, 'catalog', { ...guestVars(guest), catalog_link: link(gid, '/members-catalog') });
+  const votingBroadcast = (gid, guest, voteLink) => !guestAllowed(guest, 'voting') ? null : buildVariant(gid, 'voting', { ...guestVars(guest), vote_link: voteLink });
+  const contactsBroadcast = (gid, guest, contacts) => !guestAllowed(guest, 'contacts') ? null : buildVariant(gid, 'contacts', { ...guestVars({ name: ((guest && guest.name) || '').split(' ')[0] }), contacts });
+  const catalog = (gid, guest) => !guestAllowed(guest, 'catalog') ? null : build(gid, 'catalog', { ...guestVars(guest), catalog_link: link(gid, '/members-catalog') });
   const unconfirmed = (gid, round, { meetingDate, guests }) => build(gid, `unconfirmed_list_${round}`, {
     meetingDate, unconfirmed_count: String(guests.length), unconfirmed_list: guests.map((g, i) => `${i + 1}. ${g.name} — ${g.phone}`).join('\n') });
   const birthday = (gid, member) => build(gid, 'birthday', { member_name: member.name, member_first_name: member.name.split(' ')[0] });
@@ -246,7 +248,8 @@ function createMessages({ db, groups, publicBase = 'https://bnisynergy.biz', nex
     member_name: lang(gid) === 'he' && member.name_he ? member.name_he : member.name, member_first_name: member.name.split(' ')[0],
     password: pw, login_link: link(gid, '/login') });
 
-  return { registration, confirmation, mailNotice, mailInvite, guide, votingOpenGuest, votingOpenGroup, votingBroadcast, contactsBroadcast, catalog, unconfirmed, birthday, password,
+  const candidatePayment = (gid, guest, meetingDate) => build(gid, 'candidate_payment', { ...guestVars(guest), meetingDate });
+  return { candidatePayment, guestAllowed, registration, confirmation, mailNotice, mailInvite, guide, votingOpenGuest, votingOpenGroup, votingBroadcast, contactsBroadcast, catalog, unconfirmed, birthday, password,
     build, buildVariant, custom, customPreview, isEnabled, hasVariant, list, save, reset, detail, preview, testText, groupVars, guestVars, link, sampleVars, seed: gid => seedGroup(db, gid, lang(gid)) };
 }
 

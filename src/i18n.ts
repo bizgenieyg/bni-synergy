@@ -303,6 +303,7 @@ const resources = {
         markPaid: 'Mark paid',
         paidLabel: 'Paid',
       },
+      admission: { tab: 'Admissions' },
       msg: {
         tab: 'Messages',
         saved: 'Saved ✓',
@@ -847,6 +848,7 @@ const resources = {
         markPaid: 'Отметить оплату',
         paidLabel: 'Оплачено',
       },
+      admission: { tab: 'Приём участников' },
       msg: {
         tab: 'Сообщения',
         saved: 'Сохранено ✓',
@@ -1391,6 +1393,7 @@ const resources = {
         markPaid: 'סמן כשולם',
         paidLabel: 'שולם',
       },
+      admission: { tab: 'קבלת חברים' },
       msg: {
         tab: 'הודעות',
         saved: 'נשמר ✓',
