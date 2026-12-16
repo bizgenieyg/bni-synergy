@@ -340,7 +340,7 @@ function Constructor({ api }: { api: Api }) {
                 <button className={arrow} disabled={i === 0} onClick={() => call(`/stages/${st.id}/steps/order`, 'PUT', { ids: swap(st.steps.map(x => x.id), i, i - 1) })}><ChevronUp size={14} /></button>
                 <button className={arrow} disabled={i === st.steps.length - 1} onClick={() => call(`/stages/${st.id}/steps/order`, 'PUT', { ids: swap(st.steps.map(x => x.id), i, i + 1) })}><ChevronDown size={14} /></button>
                 <button className="flex-1 text-start text-sm text-gray-800" onClick={() => setEdit({ stageId: st.id, step: s })}>{s.action}
-                  <span className="text-xs text-gray-400"> · {l(`r_${s.resp_type}`)}{s.resp_ref ? `: ${s.resp_ref}` : ''} · {l(`t_${s.timing}`)}{s.timing !== 'approval' ? ` ${s.send_days}` : ''}</span></button>
+                  <span className="text-xs text-gray-400"> · {l(`r_${s.resp_type}`)}{s.resp_ref ? `: ${(() => { const p = positions.find(x => x.code === s.resp_ref); const m = members.find(x => String(x.id) === s.resp_ref); return p ? pname(p) : m ? m.name : s.resp_ref })()}` : ''} · {l(`t_${s.timing}`)}{s.timing !== 'approval' ? ` ${s.send_days}` : ''}</span></button>
                 <button className="text-gray-400 hover:text-red-600" onClick={() => { if (window.confirm(s.action)) call(`/steps/${s.id}`, 'DELETE') }}><Trash2 size={14} /></button>
               </div>
             ))}
