@@ -1586,7 +1586,10 @@ function GuestsSection() {
                   {waButton(g, 'min-h-[44px] px-4')}
                   {confirmBadge(g)}
                   {payCell(g, 'min-h-[44px] min-w-[44px]')}
-                  {!ro && <button onClick={() => setEditGuest(g)} className="ml-auto min-h-[44px] px-3 text-sm text-blue-700">{t('ui.editGuest', { defaultValue: 'Изменить' })}</button>}
+                  {!ro && <button onClick={() => setEditGuest(g)} title={t('ui.editGuest', { defaultValue: 'Изменить' })} aria-label={t('ui.editGuest', { defaultValue: 'Изменить' })}
+                    className="ml-auto min-h-[44px] min-w-[44px] flex items-center justify-center text-gray-400 hover:text-gray-600">
+                    <Edit2 size={16} />
+                  </button>}
                   {!ro && <button onClick={() => setDeleteConfirm(g)} title={t('ui.deleteGuest')}
                     className="min-h-[44px] min-w-[44px] flex items-center justify-center text-gray-300 hover:text-red-500">
                     <Trash2 size={16} />
@@ -1632,7 +1635,10 @@ function GuestsSection() {
                   {!searchMode && <td className="px-4 py-3 text-gray-500 hidden lg:table-cell">{g.email}</td>}
                   {searchMode && <td className="px-4 py-3 text-gray-500" style={{ whiteSpace: 'nowrap' }}>{g.meetingDate}</td>}
                   <td className="px-4 py-3">
-                    {!ro && <button onClick={() => setEditGuest(g)} className="text-xs text-blue-700 hover:underline me-2">{t('ui.editGuest', { defaultValue: 'Изменить' })}</button>}
+                    {!ro && <button onClick={() => setEditGuest(g)} title={t('ui.editGuest', { defaultValue: 'Изменить' })} aria-label={t('ui.editGuest', { defaultValue: 'Изменить' })}
+                      className="text-gray-400 hover:text-gray-600 transition-colors me-2">
+                      <Edit2 size={14} />
+                    </button>}
                     {!ro && <button onClick={() => setDeleteConfirm(g)} title={t('ui.deleteGuest')}
                       className="text-gray-300 hover:text-red-500 transition-colors">
                       <Trash2 size={14} />
