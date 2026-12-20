@@ -350,13 +350,31 @@ add missing positions: an assignment removed or changed by an admin stays so.
 
 ## Admission of a new member (task 20)
 
-Tab «Приём участников»: guest card → button «Подал заявку» → applicant → «Принять» → candidate (personal page, checklist) → joining is automatic.
+Tab «Приём участников»: button «Послать заявку» (any signed-in member; name OR phone with hints from the guest history, no consent = nothing is sent) →
+`link_sent` (two messages: the BNI application link of the group + the personal page) → the candidate marks «Я отправил заявку» → `applied` (the head of the committee
+is told; after 7 days without the mark the whole committee, once) → «Проверка началась» → `review` → «Принять» / «Отклонить» → `candidate` (checklist, auto-registration
+for the meetings as «BNI») → joining is automatic (`done`); exits `rejected` / `stopped`. The coordinator is told about every status change. The application link is
+`admission_application_url` in `group_settings` (constructor); default: group 1 from the migration, others from `chapters_directory` (`chapterId` of the page link), else empty and
+the button is unavailable. Guest cards have no «Подал заявку» button.
 
 - **Tables** (`services/admissionSchema.js`): `candidates`, `admission_stages`, `admission_steps`, `admission_links` (the constructor, per group), `candidate_steps` (a snapshot of the checklist at acceptance), `candidate_events` (journal), `admission_outbox` (messages to send). `guests.candidate_id` / `guests.invited_by_candidate_id` link guests.
 - **Engine** `services/admission.js`; API `services/admissionApi.js` (`/api/admission/*`, staff) and the public personal page (`/candidate?t=<token>`, `/api/candidate-page/:token/*`, the token is the only key; valid while the process runs).
 - **Standard checklist** `services/admissionDefaults.js` (ru, Hebrew draft) is copied to a group once; after that the group edits it in the constructor. «Сбросить к шаблону» needs a confirmation.
 - **Candidate as a guest**: registered for every meeting with the inviter «BNI». Only the keys of `CANDIDATE_GUEST_ALLOWED` (`candidate_payment`, `confirmation`) reach him; all other guest messages (registration, guide, catalog, voting, contacts, own messages) are suppressed. The consent rule of 17d stays.
 - **Joining**: the day after the ceremony day (from the sending hour) the system counts the candidate's guests for that day: ≥ `admission_required_guests` (default 2) with the first visit (counter of task 14 = 1), not cancelled (`confirmed ≠ -1`), an explicit `attendance` mark is honoured. Fulfilled → active member, guests move to him, group password and links are sent. Not fulfilled → the head of the group, admins and the coordinator are told.
-- **Permissions**: the group password may apply, accept, reject, stop, mark, choose day/mentor/function. Constructor, unmarking, restoring, manual joining and starting a process for an existing member are admin-only.
+- **Permissions**: the group password may send the application link, start the review, accept, reject, stop, mark, choose day/mentor/function. Constructor, unmarking, restoring, manual joining and starting a process for an existing member are admin-only.
 - **Group settings**: `admission_send_time` (default 09:00). Reminder: 1 day after the deadline to the responsible; 2 days — to admins and the coordinator, once per step. Archive: joined and all marked, or 30 days after joining.
 - Deep link to a candidate's checklist: `/admin?group=<slug>#admission-<id>`.
+
+## Editing a guest (task 21)
+
+Tab «Гости»: an admin (personal password) and the owner see «Изменить» on every guest (popup on a computer; the same form is used on a phone). Fields: name, phone, profession,
+e-mail, inviter (a member of the group or «BNI»), type (guest / substitute). `PUT /api/guests/:id` and `GET /api/guests/:id/changes` are `staffAdmin` only: the group password
+gets 403, another group 404/403 (`services/guestEdit.js`).
+
+- **Phone**: optional; if given it is normalized like everywhere and must be a valid Israeli number. The same phone on another record of the SAME meeting date in the group → 409
+  `possible_duplicate` with the name; saved only with `confirm_duplicate: true`. A new phone clears the consent of the guest (the consent belongs to the number) and the journal says so.
+- **Visit counter** is computed from phones on every read; the answer lists the edited record and the other records of the old and the new phone with their new counters.
+- **Journal** `guest_changes` (field, old → new, who, when), link «История» in the form. A record of a candidate of the admission process is not edited here.
+- **BNI letters**: the original phone / name of a letter are kept in `guests.orig_phone` / `orig_name` when an admin changes them, and a repeated letter finds the record by them
+  (`db.findGuestByLetter`): it is a duplicate, nothing is created or overwritten. The merge by phone when a guest fills the form is unchanged.

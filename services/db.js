@@ -192,6 +192,19 @@ function findGuestByDatePhone(meetingDate, phone, groupId = DEFAULT_GROUP) {
   return db.prepare('SELECT * FROM guests WHERE meetingDate = ? AND phone = ? AND group_id = ? LIMIT 1').get(meetingDate, p, groupId) || null;
 }
 
+// A BNI Connect letter: the record of that guest for that date, also when an admin has changed the phone / the name of the record since
+// (orig_phone / orig_name keep what the letter said), so a repeated letter is a duplicate and never overwrites the admin's fix.
+function findGuestByLetter(meetingDate, phone, name, groupId = DEFAULT_GROUP) {
+  const p = normalizePhone(phone);
+  if (p) {
+    const r = db.prepare('SELECT * FROM guests WHERE meetingDate = ? AND group_id = ? AND (phone = ? OR orig_phone = ?) LIMIT 1').get(meetingDate, groupId, p, p);
+    if (r) return r;
+  }
+  const n = String(name || '').trim();
+  if (!n || p) return null;
+  return db.prepare('SELECT * FROM guests WHERE meetingDate = ? AND group_id = ? AND (name = ? OR orig_name = ?) LIMIT 1').get(meetingDate, groupId, n, n) || null;
+}
+
 function findGuestByDateName(meetingDate, name, groupId = DEFAULT_GROUP) {
   if (!name) return null;
   return db.prepare('SELECT * FROM guests WHERE meetingDate = ? AND name = ? AND group_id = ? LIMIT 1').get(meetingDate, name.trim(), groupId) || null;
@@ -1025,6 +1038,7 @@ const migrationResult = groupsMigration.runMigration(db, {
 groupsMigration.dropRetiredSettings(db);
 groupsMigration.ensureMailGroupSchema(db);
 require('./admissionSchema').ensureSchema(db);   // task 20: candidates, checklist, journal, outbox + guests.candidate_id / invited_by_candidate_id
+require('./guestEdit').ensureSchema(db);   // task 21: the journal of the changes of a guest, orig_phone / orig_name
 
 // Task 18: member passwords. The columns hold a scrypt hash and an HMAC lookup, never the password itself.
 // "next" is the slot of a password issued by "Forgot password?": it lives next to the old one until the first login with it.
@@ -1131,7 +1145,7 @@ module.exports = {
   findDuplicateGuest,
   findGuestByDatePhone,
   findGuestByDateName,
-  fillGuestEmptyFields,
+  fillGuestEmptyFields, findGuestByLetter,
   setGuestProfileStatus,
   claimMailIntake,
   finishMailIntake,

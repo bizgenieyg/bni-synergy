@@ -246,14 +246,31 @@ const TEMPLATES = {
 
 [[💳 Оплата участия[[ ({payment_amount}₪)]]:
 {payment_url}]]`,
-    candidate_approved: `Шалом, {candidate_first_name}! 🎉
+    candidate_application_link: `Шалом, {candidate_first_name}! 👋
 
-Ваша заявка на вступление в {group_name} одобрена.
+Для вступления в группу {group_name} отправьте заявку в BNI по ссылке:
+{application_url}
 
-Это ваша личная страница кандидата: заполните свои данные, следите за ходом приёма и отмечайте свои шаги:
+После этого отметьте на своей странице кандидата «Я отправил заявку» (ссылку на страницу вы получите следующим сообщением).`,
+    candidate_page: `Это ваша личная страница кандидата в {group_name}: заполните анкету, отметьте отправку заявки, следите за ходом приёма и отмечайте свои шаги:
 {candidate_page_link}
 
 Ссылка личная, не передавайте её другим людям.`,
+    admission_applied: `📝 {candidate_name} ({candidate_phone}) подал(а) заявку в BNI. Начните проверку:
+{checklist_link}`,
+    admission_not_applied: `⏳ {candidate_name} ({candidate_phone}) не отметил(а) подачу заявки уже {days} дней после отправки ссылки.
+{checklist_link}`,
+    admission_presenter_data: `Приём нового участника в {group_name}. Данные кандидата для презентации и таблички:
+
+👤 {candidate_name}
+Имя и фамилия для таблички: {plaque_name}
+Сфера деятельности: {plaque_profession}
+📞 {candidate_phone}
+[[Фото: {photo_link}]]
+[[Логотип: {logo_link}]]
+🔗 Анкета и процесс: {checklist_link}`,
+    admission_status: `🔄 {candidate_name}: статус «{status}» ({actor}).
+{checklist_link}`,
     admission_step: `{step_text}
 
 👤 {candidate_name} ({candidate_phone})
@@ -527,14 +544,31 @@ const TEMPLATES = {
 
 [[💳 תשלום עבור ההשתתפות[[ ({payment_amount}₪)]]:
 {payment_url}]]`,
-    candidate_approved: `שלום {candidate_first_name}! 🎉
+    candidate_application_link: `שלום {candidate_first_name}! 👋
 
-הבקשה שלך להצטרף ל-{group_name} אושרה.
+להצטרפות לקבוצה {group_name} יש לשלוח בקשה ל-BNI בקישור:
+{application_url}
 
-זהו הדף האישי שלך כמועמד: מלא/י את הפרטים, עקוב/י אחר מהלך הקבלה וסמן/י את הצעדים שלך:
+לאחר מכן סמנו בדף האישי שלכם "שלחתי בקשה" (הקישור לדף יגיע בהודעה הבאה).`,
+    candidate_page: `זהו הדף האישי שלכם כמועמדים ל-{group_name}: מלאו את הטופס, סמנו שליחת בקשה, עקבו אחר מהלך הקבלה וסמנו את הצעדים שלכם:
 {candidate_page_link}
 
 הקישור אישי, אין להעביר אותו לאחרים.`,
+    admission_applied: `📝 {candidate_name} ({candidate_phone}) הגיש/ה בקשה ל-BNI. התחילו בבדיקה:
+{checklist_link}`,
+    admission_not_applied: `⏳ {candidate_name} ({candidate_phone}) לא סימן/ה הגשת בקשה {days} ימים אחרי שליחת הקישור.
+{checklist_link}`,
+    admission_presenter_data: `קליטת חבר חדש ב-{group_name}. נתוני המועמד/ת למצגת ולשלט:
+
+👤 {candidate_name}
+שם לשלט: {plaque_name}
+תחום עיסוק: {plaque_profession}
+📞 {candidate_phone}
+[[תמונה: {photo_link}]]
+[[לוגו: {logo_link}]]
+🔗 הטופס והתהליך: {checklist_link}`,
+    admission_status: `🔄 {candidate_name}: סטטוס "{status}" ({actor}).
+{checklist_link}`,
     admission_step: `{step_text}
 
 👤 {candidate_name} ({candidate_phone})
@@ -607,7 +641,12 @@ const KEYS = {
   password_group_changed: { to: 'members',     vars: ['member_name', 'member_first_name', 'group_name', 'login_link', 'password'], required: ['password', 'login_link'], locked: FIXED },
   // Task 20 (admission of a new member). Not "locked": the group may switch a message off, except where the process cannot work without it.
   candidate_payment:      { to: 'guest',       vars: [...GUEST, 'group_name', ...MEET, 'payment_url', 'payment_amount'], required: ['payment_url'] },
-  candidate_approved:     { to: 'candidate',   vars: ['candidate_name', 'candidate_first_name', 'group_name', 'candidate_page_link'], required: ['candidate_page_link'], locked: FIXED },
+  candidate_application_link: { to: 'candidate', vars: ['candidate_name', 'candidate_first_name', 'group_name', 'application_url'], required: ['application_url'], locked: FIXED },
+  candidate_page:         { to: 'candidate',   vars: ['candidate_name', 'candidate_first_name', 'group_name', 'candidate_page_link'], required: ['candidate_page_link'], locked: FIXED },
+  admission_applied:      { to: 'members',     vars: ['candidate_name', 'candidate_phone', 'checklist_link', 'group_name'] },
+  admission_not_applied:  { to: 'members',     vars: ['candidate_name', 'candidate_phone', 'days', 'checklist_link', 'group_name'] },
+  admission_presenter_data: { to: 'members',   vars: ['candidate_name', 'plaque_name', 'plaque_profession', 'candidate_phone', 'photo_link', 'logo_link', 'checklist_link', 'group_name'] },
+  admission_status:       { to: 'members',     vars: ['candidate_name', 'status', 'actor', 'checklist_link', 'group_name'] },
   admission_step:         { to: 'members',     vars: ['step_text', 'candidate_name', 'candidate_phone', 'deadline', 'checklist_link', 'group_name'], required: ['step_text'] },
   admission_reminder:     { to: 'members',     vars: ['step_action', 'candidate_name', 'deadline', 'checklist_link', 'group_name'] },
   admission_escalation:   { to: 'members',     vars: ['step_action', 'candidate_name', 'responsible_name', 'deadline', 'checklist_link', 'group_name'] },
@@ -624,6 +663,10 @@ for (let i = 1; i <= 7; i++) KEYS[`voting_v${i}`] = { to: 'guest', vars: [...GUE
 for (let i = 1; i <= 5; i++) KEYS[`contacts_v${i}`] = { to: 'guest', vars: [...GUEST, 'group_name', 'contacts', ...MEET], variantOf: 'contacts' };
 
 // Service labels (not message texts): the marker of a test message and the sample data of the preview.
+const STATUS_NAMES = {
+  ru: { link_sent: 'ссылка на заявку отправлена', applied: 'заявка подана', review: 'проверка началась', candidate: 'принят', done: 'вступил', rejected: 'отклонён', stopped: 'процесс прекращён' },
+  he: { link_sent: 'נשלח קישור לבקשה', applied: 'הבקשה הוגשה', review: 'הבדיקה החלה', candidate: 'התקבל', done: 'הצטרף', rejected: 'נדחה', stopped: 'התהליך הופסק' },
+};
 const SYSTEM = {
   ru: { test: '🧪 ТЕСТ', testFor: n => `[ТЕСТ] Сообщение для: ${n}`, sampleGuest: 'Анна Иванова', sampleInviter: 'Дмитрий', sampleMember: 'Дмитрий Левин', sampleSpeaker: 'Мария Коэн — адвокат',
         sampleList: ['Иван Петров — 0501234567', 'Анна Иванова — 0521234568'] },
@@ -650,6 +693,7 @@ const CANDIDATE_GUEST_ALLOWED = ['candidate_payment', 'confirmation'];
 
 const setFor = language => TEMPLATES[language] || TEMPLATES.ru;
 const systemFor = language => SYSTEM[language] || SYSTEM.ru;
+const statusNames = language => STATUS_NAMES[language] || STATUS_NAMES.ru;
 const defaultBody = (language, key) => (setFor(language))[key];
 
-module.exports = { TEMPLATES, KEYS, CUSTOM, CANDIDATE_GUEST_ALLOWED, SYSTEM, SCHEDULE, setFor, systemFor, defaultBody };
+module.exports = { TEMPLATES, KEYS, CUSTOM, CANDIDATE_GUEST_ALLOWED, SYSTEM, SCHEDULE, setFor, systemFor, statusNames, defaultBody };

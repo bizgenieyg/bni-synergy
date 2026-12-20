@@ -63,6 +63,7 @@ function member(gid, name, ...positions) {
 function world({ treasurer = true, language = 'ru' } = {}) {
   clock = at(3, '10:00');                                              // every test starts on Thursday 03/12/26 10:00
   const g = groups.createGroup({ name: `Adm ${++seq}`, slug: `adm${seq}`, language }).group;
+  adm.setApplicationUrl(g.id, 'https://bni.test/apply?chapterId=7');
   groups.updateGroup(g.id, { meeting_weekday: 1, meeting_time: '07:30', payment_url: 'https://pay.test/p', payment_amount: 120 });
   groups.setStatus(g.id, 'active');
   const w = { gid: g.id };
@@ -70,7 +71,7 @@ function world({ treasurer = true, language = 'ru' } = {}) {
   if (treasurer) w.treasurer = member(g.id, 'Казначей', 'treasurer');
   w.head = member(g.id, 'Артур Глава Комиссии', ['admission_committee', 1]);
   w.rep = member(g.id, 'Александр Член Комиссии', 'admission_committee');
-  w.edu = member(g.id, 'Елена Обучение', 'education_head');
+  w.edu = member(g.id, 'Елена Обучение', ['education_team', 1]);
   w.pres = member(g.id, 'Маша Презентации', 'presentation_curator');
   w.intro1 = member(g.id, 'Иван Тридцать', 'intro_curator');
   w.intro2 = member(g.id, 'Мария Тридцать', 'intro_curator');
@@ -89,13 +90,20 @@ const outbox = (gid, kind) => dbm.db.prepare(`SELECT * FROM admission_outbox WHE
 const adminActor = id => ({ kind: 'admin', memberId: id });
 const GP = { kind: 'group_password' };
 
-// application + acceptance of one candidate; returns the candidate id
-async function applied(w, name = 'Новый Кандидат') {
-  const gId = guest(w.gid, name);
-  const r = adm.apply(w.gid, gId, GP);
+// "Послать заявку" + the candidate's mark "Я отправил заявку"; returns the candidate id (status applied)
+async function sentLink(w, name = 'Новый Кандидат', opts = {}) {
+  const ph = opts.ph || phone();
+  const gId = guest(w.gid, name, { ph, consent: opts.consent !== false });
+  const r = adm.sendLink(w.gid, { name, phone: ph }, opts.actor || GP);
   assert.equal(r.success, true, JSON.stringify(r));
   await adm.pump(w.gid);
-  return { id: r.id, guest: gId };
+  return { id: r.id, guest: gId, phone: ph };
+}
+async function applied(w, name) {
+  const c = await sentLink(w, name);
+  assert.equal(adm.markApplied(w.gid, c.id, adm.candidateActor(adm.getRow(w.gid, c.id))).success, true);
+  await adm.pump(w.gid);
+  return c;
 }
 async function accepted(w, name) {
   const c = await applied(w, name);
@@ -111,9 +119,9 @@ test('positions: a member holds 3 positions; admin rights come from ANY position
   const three = member(w.gid, 'Тройной', 'hospitality', 'admission_committee', 'treasurer');
   assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM member_positions WHERE member_id = ?').get(three).c, 3);
   assert.equal(mauth.isAdminMember(dbm.getMemberById(three)), true);                            // treasurer grants admin
-  const plain = member(w.gid, 'Двойной', 'admission_committee', 'education_head');
+  const plain = member(w.gid, 'Двойной', 'admission_committee', 'education_team');
   assert.equal(mauth.isAdminMember(dbm.getMemberById(plain)), false);
-  for (const code of ['admission_committee', 'education_head', 'presentation_curator', 'intro_curator', 'admission_coordinator']) {
+  for (const code of ['admission_committee', 'education_team', 'presentation_curator', 'intro_curator', 'admission_coordinator']) {
     const p = dbm.db.prepare('SELECT * FROM positions WHERE group_id = ? AND code = ?').get(w.gid, code);
     assert.ok(p.name_ru && p.name_en && p.name_he, code);
     assert.equal(p.grants_admin, 0, code);
@@ -136,52 +144,136 @@ test('positions seed: group 1 names are matched exactly (surname-only entries to
   assert.equal(has(art, 'admission_committee').h, 1);                      // head of the committee
   assert.ok(has(art, 'vice_chair'));                                       // current position stays
   assert.ok(has(kud, 'admission_committee')); assert.ok(has(kud, 'treasurer'));
-  assert.ok(has(elena, 'education_head')); assert.ok(has(masha, 'presentation_curator')); assert.ok(has(lora, 'admission_coordinator')); assert.ok(has(lup, 'intro_curator'));
+  assert.ok(has(elena, 'education_team')); assert.ok(has(masha, 'presentation_curator')); assert.ok(has(lora, 'admission_coordinator')); assert.ok(has(lup, 'intro_curator'));
   assert.equal(out.unmatched.length, 1); assert.equal(out.unmatched[0].surname, 'Писман'); assert.equal(out.unmatched[0].reason, 'ambiguous');
   assert.match(logs.join('\n'), /Писман/);
   // once: a second start changes nothing, even after somebody removed a position
-  dbm.db.prepare("DELETE FROM member_positions WHERE member_id = ? AND position_id IN (SELECT id FROM positions WHERE group_id = ? AND code = 'education_head')").run(elena, g);
+  dbm.db.prepare("DELETE FROM member_positions WHERE member_id = ? AND position_id IN (SELECT id FROM positions WHERE group_id = ? AND code = 'education_team')").run(elena, g);
   groupsMigration.seedAdmissionPositions(dbm.db, path.join(__dirname, '..', 'scripts', 'positions-he.json'), path.join(__dirname, '..', 'scripts', 'admission-assignments-group1.json'),
     { getFlag: k => flags.get(k) || '', setFlag: (k, v) => flags.set(k, v), groupId: g, log: () => {} });
-  assert.equal(has(elena, 'education_head'), undefined);
+  assert.equal(has(elena, 'education_team'), undefined);
 });
 
 // ─── 2. application ─────────────────────────────────────────────────────
 
-test('"Подал заявку": an applicant (not a member) is created from the guest; no messages; duplicate phone of a member or candidate = error with the name; phone is required', async () => {
+test('"Послать заявку": two messages (BNI application link, page of the candidate), status link_sent, not a member, no guest rows before acceptance; any member may do it', async () => {
   const w = world();
   const members0 = dbm.getActiveMembers(w.gid).length;
-  const gId = guest(w.gid, 'Анна Заявка');
-  const r = adm.apply(w.gid, gId, GP);
-  assert.equal(r.success, true);
-  const c = adm.getRow(w.gid, r.id);
-  assert.equal(c.status, 'applicant'); assert.equal(c.name, 'Анна Заявка'); assert.equal(c.guest_id, gId);
-  assert.equal(dbm.getActiveMembers(w.gid).length, members0);                                  // a candidate is not in the tab "Участники"
-  assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM members WHERE name = ?').get('Анна Заявка').c, 0);
-  assert.equal(c.page_token, null);                                                            // no page yet
-  // the same phone again: a candidate of the group
-  const again = adm.apply(w.gid, guest(w.gid, 'Другая Анна', { ph: c.phone, date: '14/12/26' }), GP);
+  const before = sent.length;
+  const c = await sentLink(w, 'Анна Заявка');
+  const row = adm.getRow(w.gid, c.id);
+  assert.equal(row.status, 'link_sent'); assert.equal(row.name, 'Анна Заявка'); assert.equal(row.sent_by_kind, 'group_password'); assert.ok(row.page_token.length >= 30);
+  assert.equal(dbm.getActiveMembers(w.gid).length, members0);                                   // a candidate is not in the tab "Участники"
+  const msgs = sent.slice(before).filter(s => s.phone === row.phone && !s.guest);
+  assert.equal(msgs.length, 2);
+  assert.ok(msgs[0].text.includes('https://bni.test/apply?chapterId=7'));                       // message 1: the link to the application
+  assert.ok(msgs[1].text.includes(`https://x.test/candidate?t=${row.page_token}`));             // message 2: his personal page
+  // before acceptance he is NOT registered for the meetings and there are no payment messages
+  assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM guests WHERE candidate_id = ?').get(c.id).c, 0);
+  clock = at(8, '12:00'); await adm.tick(groups.getGroup(w.gid)); clock = at(3, '10:00');
+  assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM guests WHERE candidate_id = ?').get(c.id).c, 0);
+  assert.equal(outbox(w.gid, 'candidate_payment').length, 0);
+  // the coordinator is told about the status change
+  assert.ok(outbox(w.gid, 'status').some(o => o.to_name === `Лора Куратор G${w.gid}`));
+  // an admin may send it as well: "sent by" says who
+  const byAdmin = await sentLink(w, 'Борис Админский', { actor: adminActor(w.chair) });
+  assert.equal(adm.getRow(w.gid, byAdmin.id).sent_by_kind, 'admin'); assert.equal(adm.getRow(w.gid, byAdmin.id).sent_by_name, `Глава G${w.gid}`);
+});
+
+test('"Послать заявку": duplicate phone of a member or candidate = error with the name; no phone, no consent, other group, empty application link = refusal and nothing is sent', async () => {
+  const w = world();
+  const c = await sentLink(w, 'Анна Заявка');
+  const row = adm.getRow(w.gid, c.id);
+  const again = adm.sendLink(w.gid, { name: 'Другая Анна', phone: row.phone }, GP);
   assert.equal(again.code, 409); assert.match(again.error, /Анна Заявка/);
-  // the phone of a member
   const m = dbm.getMemberById(w.chair);
-  const dupM = adm.apply(w.gid, guest(w.gid, 'Чей-то Гость', { ph: m.phone }), GP);
+  guest(w.gid, 'Чей-то Гость', { ph: m.phone });
+  const dupM = adm.sendLink(w.gid, { name: 'Чей-то Гость', phone: m.phone }, GP);
   assert.equal(dupM.code, 409); assert.match(dupM.error, new RegExp(m.name));
-  // no phone
-  dbm.db.prepare("UPDATE guests SET phone = '' WHERE id = ?").run(guest(w.gid, 'Без Телефона'));
-  const noPhone = dbm.db.prepare("SELECT id FROM guests WHERE name = 'Без Телефона'").get().id;
-  assert.equal(adm.apply(w.gid, noPhone, GP).code, 400);
-  // other group's guest
-  const other = world();
-  assert.equal(adm.apply(w.gid, guest(other.gid, 'Чужой'), GP).code, 404);
-  // no messages of the process at all (only the payment of the meeting to the guest-candidate)
+  assert.equal(adm.sendLink(w.gid, { name: 'Без телефона', phone: '' }, GP).code, 400);
+  // no consent in the history of the group: a warning and nothing is sent
+  const before = sent.length, rows0 = dbm.db.prepare('SELECT COUNT(*) c FROM candidates').get().c;
+  const ph = phone(); guest(w.gid, 'Без Согласия', { ph, consent: false });
+  const nc = adm.sendLink(w.gid, { name: 'Без Согласия', phone: ph }, GP);
+  assert.equal(nc.code, 409); assert.equal(nc.code_name, 'no_consent');
+  assert.equal(adm.sendLink(w.gid, { name: 'Незнакомец', phone: phone() }, GP).code_name, 'no_consent');   // never was a guest
   await adm.pump(w.gid);
-  assert.deepEqual([...new Set(outbox(w.gid).map(o => o.kind))], ['candidate_payment']);
+  assert.equal(sent.length, before); assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM candidates').get().c, rows0);
+  // the consent of ANOTHER group does not count
+  const other = world(); const ph2 = phone(); guest(other.gid, 'Чужой', { ph: ph2 });
+  assert.equal(adm.sendLink(w.gid, { name: 'Чужой', phone: ph2 }, GP).code_name, 'no_consent');
+  // the link to the application is not set: the button is not available
+  const empty = world(); dbm.db.prepare("DELETE FROM group_settings WHERE group_id = ? AND key = 'admission_application_url'").run(empty.gid);
+  assert.equal(adm.applicationUrl(empty.gid), '');
+  const ph3 = phone(); guest(empty.gid, 'Без Ссылки', { ph: ph3 });
+  assert.equal(adm.sendLink(empty.gid, { name: 'Без Ссылки', phone: ph3 }, GP).code_name, 'application_url_missing');
+});
+
+test('"Послать заявку": hints from the guest history - the phone by the name, the name by the phone, several matches are listed, the owner is marked', async () => {
+  const w = world();
+  const ph1 = phone(), ph2 = phone();
+  guest(w.gid, 'Давид Левин', { ph: ph1 }); guest(w.gid, 'Давид Леви', { ph: ph2, consent: false, date: '14/12/26' });
+  guest(w.gid, 'Давид Левин', { ph: ph1, date: '14/12/26' });                                  // the same person twice: one hint
+  const byName = adm.suggest(w.gid, 'давид');
+  assert.equal(byName.length, 2); assert.deepEqual(byName.map(h => h.phone).sort(), [dbm.normalizePhone(ph1), dbm.normalizePhone(ph2)].sort());
+  assert.equal(byName.find(h => h.name === 'Давид Левин').consent, true); assert.equal(byName.find(h => h.name === 'Давид Леви').consent, false);
+  const byPhone = adm.suggest(w.gid, ph1.slice(-6));
+  assert.equal(byPhone.length, 1); assert.equal(byPhone[0].name, 'Давид Левин');
+  assert.deepEqual(adm.suggest(w.gid, 'д'), []);                                               // too short
+  assert.deepEqual(adm.suggest(world().gid, 'давид'), []);                                     // history of ANOTHER group is not shown
+  await adm.sendLink(w.gid, { name: '', phone: ph1 }, GP);                                    // the name from the history
+  assert.equal(adm.list(w.gid)[0].name, 'Давид Левин');
+  assert.equal(adm.suggest(w.gid, 'давид').find(h => h.name === 'Давид Левин').owner, 'Давид Левин');   // already a candidate
+});
+
+test('"Я отправил заявку" -> applied and the head of the committee is told; 7 days without the mark -> every member of the committee is told once', async () => {
+  const w = world();
+  const c = await sentLink(w, 'Игорь Ожидание');
+  const row = adm.getRow(w.gid, c.id);
+  // day 6: nothing; day 7: the committee
+  clock = at(9, '12:00'); await adm.tick(groups.getGroup(w.gid));
+  assert.equal(outbox(w.gid, 'not_applied').length, 0);
+  clock = at(10, '12:00'); await adm.tick(groups.getGroup(w.gid)); await adm.pump(w.gid);
+  const na = outbox(w.gid, 'not_applied');
+  assert.deepEqual(na.map(o => o.to_name).sort(), [`Александр Член Комиссии G${w.gid}`, `Артур Глава Комиссии G${w.gid}`].sort());
+  assert.match(na[0].text, /Игорь Ожидание/);
+  clock = at(11, '12:00'); await adm.tick(groups.getGroup(w.gid)); await adm.tick(groups.getGroup(w.gid));
+  assert.equal(outbox(w.gid, 'not_applied').length, 2);                                       // once
+  // the mark: applied, the head of the committee gets the message with the link to the process
+  assert.equal(adm.markApplied(w.gid, c.id, adm.candidateActor(row)).success, true);
+  await adm.pump(w.gid);
+  assert.equal(adm.getRow(w.gid, c.id).status, 'applied');
+  const ap = outbox(w.gid, 'applied');
+  assert.deepEqual(ap.map(o => o.to_name), [`Артур Глава Комиссии G${w.gid}`]);
+  assert.match(ap[0].text, /Игорь Ожидание \(\d+\) подал\(а\) заявку/); assert.match(ap[0].text, new RegExp(`#admission-${c.id}`));
+  assert.equal(adm.markApplied(w.gid, c.id, adm.candidateActor(row)).code, 409);              // only once
+  // a candidate who marked in time gets no "not marked" message
+  clock = at(3, '10:00');
+  const c2 = await applied(w, 'Вовремя Отметил');
+  clock = at(20, '12:00'); await adm.tick(groups.getGroup(w.gid));
+  assert.equal(outbox(w.gid, 'not_applied').filter(o => o.candidate_id === c2.id).length, 0);
+  clock = at(3, '10:00');
+});
+
+test('"Проверка началась": applied -> review (committee or admin); every status change reaches the coordinator', async () => {
+  const w = world();
+  const c = await applied(w);
+  assert.equal(adm.startReview(w.gid, c.id, GP).success, true);
+  assert.equal(adm.getRow(w.gid, c.id).status, 'review');
+  assert.equal(adm.startReview(w.gid, c.id, GP).code, 409);
+  const c2 = await sentLink(w, 'Ещё Один');
+  assert.equal(adm.startReview(w.gid, c2.id, GP).code, 409);                                  // the link only: no application yet
+  assert.equal(adm.startReview(w.gid, c2.id, adminActor(w.chair)).success, true);             // an admin may
+  await adm.pump(w.gid);
+  const st = outbox(w.gid, 'status').filter(o => o.to_name === `Лора Куратор G${w.gid}`);
+  assert.ok(st.length >= 4);                                                                  // link_sent, applied, review for the first; link_sent, review for the second
+  assert.ok(st.some(o => /Проверк/i.test(o.text)));
 });
 
 test('the candidate is a guest of EVERY meeting with the inviter "BNI"; only the payment and the confirmation are allowed; everything else is suppressed (one list of keys)', async () => {
   assert.deepEqual(defaults.CANDIDATE_GUEST_ALLOWED, ['candidate_payment', 'confirmation']);
   const w = world();
-  const c = await applied(w);
+  const c = await accepted(w);
   const row = dbm.db.prepare('SELECT * FROM guests WHERE group_id = ? AND candidate_id = ?').get(w.gid, c.id);
   assert.equal(row.meetingDate, '07/12/26'); assert.equal(row.invitedBy, 'BNI'); assert.equal(row.invited_by_member_id, null);
   assert.equal(dbm.getGuestsByDate('07/12/26', w.gid).find(g => g.candidate_id === c.id).invitedBy, 'BNI');   // the guest list and the printout read this
@@ -215,13 +307,12 @@ test('the candidate is a guest of EVERY meeting with the inviter "BNI"; only the
   clock = at(3, '10:00');
 });
 
-test('consent rule of 17d stays: a candidate whose guest card has no consent gets nothing', async () => {
+test('consent rule of 17d stays: the guest row of an accepted candidate whose consent is missing from the guest card gets no payment message', async () => {
   const w = world();
-  const gId = guest(w.gid, 'Без Согласия', { consent: false });
-  const r = adm.apply(w.gid, gId, GP);
-  await adm.pump(w.gid);
-  assert.equal(sent.filter(s => s.guest && s.phone === adm.getRow(w.gid, r.id).phone).length, 0);
-  assert.equal(outbox(w.gid, 'candidate_payment')[0].status, 'skipped');
+  const c = await accepted(w, 'С Согласием');
+  const row = dbm.db.prepare('SELECT * FROM guests WHERE candidate_id = ?').get(c.id);
+  assert.ok(row.consent_at);                                                                  // the consent of the history is carried to the row
+  assert.equal(sent.filter(s => s.guest && s.phone === row.phone).length, 1);
 });
 
 // ─── 3. decisions ───────────────────────────────────────────────────────
@@ -229,45 +320,50 @@ test('consent rule of 17d stays: a candidate whose guest card has no consent get
 test('"Отклонить": rejected, invites stop, archive, nothing is sent to the candidate; an admin can restore', async () => {
   const w = world();
   const c = await applied(w);
+  assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM guests WHERE candidate_id = ?').get(c.id).c, 0);   // never registered for a meeting before the decision
   clock = at(3, '10:00');
   const before = outbox(w.gid).length;
   assert.equal(adm.reject(w.gid, c.id, GP).success, true);
   const row = adm.getRow(w.gid, c.id);
   assert.equal(row.status, 'rejected'); assert.ok(row.archived_at);
-  assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM guests WHERE candidate_id = ?').get(c.id).c, 0);   // the row of the coming meeting is gone (past ones would stay as history)...
   clock = at(8, '12:00'); await adm.tick(groups.getGroup(w.gid));                                       // ...and no row is added for the next ones
   assert.equal(dbm.db.prepare('SELECT COUNT(*) c FROM guests WHERE candidate_id = ?').get(c.id).c, 0);
-  assert.equal(outbox(w.gid).length, before);
+  assert.equal(outbox(w.gid).slice(before).filter(o => o.to_phone === row.phone).length, 0);               // nothing to the candidate
   assert.deepEqual(adm.list(w.gid).map(x => x.id), []);                                                  // not in the working list
   assert.deepEqual(adm.list(w.gid, { archive: true }).map(x => x.id), [c.id]);
   assert.equal(adm.accept(w.gid, c.id, GP).code, 409);                                                   // decided
   assert.equal(adm.restore(w.gid, c.id, adminActor(w.chair)).success, true);
-  assert.equal(adm.getRow(w.gid, c.id).status, 'applicant');
+  assert.equal(adm.getRow(w.gid, c.id).status, 'applied');                                               // back to where it was
   clock = at(3, '10:00');
 });
 
-test('"Принять": candidate, the link to his page goes to him, a snapshot of the checklist, the messages "on approval" go to every responsible at once', async () => {
+test('"Принять": candidate, nothing new to him (he has his page since the application), a snapshot of the checklist, the data of the questionnaire to the presentation curator, the messages "on approval" go to every responsible at once', async () => {
   const w = world();
   const c = await applied(w, 'Борис Кандидат');
+  adm.updateProfile(w.gid, c.id, { plaque_name: 'Борис К.', plaque_profession: 'Юрист', profession: 'Юрист', email: 'b@x.test' }, adm.candidateActor(adm.getRow(w.gid, c.id)));
+  const sentBefore = sent.length;
   assert.equal(adm.accept(w.gid, c.id, GP).success, true);
   await adm.pump(w.gid);
   const row = adm.getRow(w.gid, c.id);
   assert.equal(row.status, 'candidate'); assert.ok(row.page_token.length >= 30); assert.ok(row.guest_code);
   assert.equal(dbm.getActiveMembers(w.gid).some(m => m.name === 'Борис Кандидат'), false);               // still not in the tab "Участники"
-  const toCand = sent.filter(s => s.phone === row.phone && !s.guest);
-  assert.equal(toCand.length, 1); assert.ok(toCand[0].text.includes(`https://x.test/candidate?t=${row.page_token}`));
+  assert.equal(sent.slice(sentBefore).filter(s => s.phone === row.phone && !s.guest).length, 0);        // the candidate gets only the payment as a guest
+  const pd = outbox(w.gid, 'presenter_data');
+  assert.deepEqual(pd.map(o => o.to_name), [`Маша Презентации G${w.gid}`]);
+  assert.match(pd[0].text, /Борис К\./); assert.match(pd[0].text, /Юрист/); assert.match(pd[0].text, new RegExp(`#admission-${c.id}`));
   const steps = adm.stepsOf(c.id);
-  assert.equal(steps.length, 17);                                                                        // the rows of the constructor, copied
-  const toMember = id => sent.filter(s => s.phone === dbm.getMemberById(id).phone).map(s => s.text);
+  assert.equal(steps.length, 15);                                                                        // the rows of the constructor, copied
+  const toMember = id => sent.slice(sentBefore).filter(s => s.phone === dbm.getMemberById(id).phone).map(s => s.text);       // after the acceptance
   assert.equal(toMember(w.head).length, 2);                      // 1.1 as a member of the committee + 1.2 as its head
   assert.equal(toMember(w.rep).length, 1);                       // 1.1
   assert.equal(toMember(w.treasurer).length, 1);
   assert.equal(toMember(w.chair).length, 3);                     // 2.1, 2.2, 2.3
   assert.equal(toMember(w.edu).length, 1);
-  assert.equal(toMember(w.pres).length, 1);
+  assert.equal(toMember(w.pres).length, 2);                      // the step of the curator + the data of the questionnaire
   assert.equal(toMember(w.mentor).length, 0);                    // the mentor is not chosen: the step waits
   assert.equal(toMember(w.hosp).length + toMember(w.intro1).length, 0);   // the steps "before" and "after" wait
   const msg = toMember(w.rep)[0];
+  assert.equal(toMember(w.head).some(t => /подал/.test(t)), false);              // the "applied" message was before the acceptance
   assert.match(msg, /Борис Кандидат/); assert.match(msg, /admin\?group=/); assert.match(msg, new RegExp(`#admission-${c.id}`)); assert.match(msg, /Срок: 5 декабря 2026/);
   // the steps of the candidate have no messages and no waiting
   assert.equal(steps.filter(s => s.resp_type === 'candidate').every(s => s.sent_at), true);
@@ -319,15 +415,21 @@ test('personal page: access by the token only; none / foreign / finished process
   assert.equal(adm.getRow(w.gid, a.id).name, 'Страница Один');                                                    // the candidate cannot rename himself
   const page = adm.pageData(adm.getRow(w.gid, a.id));
   assert.equal(page.profession, 'Адвокат'); assert.equal(page.group.language, 'ru'); assert.match(page.guest_link, /cref=/);
+  assert.equal(page.profile_saved, true);                                                                       // the block is folded after the first save: "Данные заполнены — изменить"
+  assert.equal(adm.pageData(adm.getRow(w.gid, b.id)).profile_saved, false);                                      // another candidate: not yet
+  adm.updateProfile(w.gid, b.id, { email: 'adm@x.test' }, adminActor(w.chair));
+  assert.equal(adm.pageData(adm.getRow(w.gid, b.id)).profile_saved, false);                                      // an admin's edit does not fold his block
   assert.equal(JSON.stringify(page).includes(dbm.getMemberById(w.chair).phone), false);                        // no phones of the team on the page
   // marks
   const own = adm.stepsOf(a.id).filter(s => s.resp_type === 'candidate'), foreign = adm.stepsOf(a.id).find(s => s.resp_type === 'position');
+  assert.equal(own.length, 1);                                                                                   // the questionnaire is a block of the page now, not a step
+  assert.equal(adm.markStep(w.gid, a.id, own[0].id, GP).code, 403);                                              // the group password cannot mark the steps of the candidate
   assert.equal(adm.markStep(w.gid, a.id, own[0].id, actorA).success, true);
   assert.equal(adm.markStep(w.gid, a.id, foreign.id, actorA).code, 403);                                         // not his step
   assert.equal(adm.markStep(w.gid, a.id, adm.stepsOf(b.id)[0].id, actorA).code, 404);                           // a step of another candidate
-  assert.equal(adm.markStep(w.gid, a.id, own[1].id, GP).code, 403);                                              // the group password cannot mark the steps of the candidate
-  assert.equal(adm.markStep(w.gid, a.id, own[1].id, adminActor(w.chair)).success, true);                        // an admin can (journaled)
-  assert.equal(adm.unmarkStep(w.gid, a.id, own[1].id, actorA).code, 403);
+  assert.equal(adm.unmarkStep(w.gid, a.id, own[0].id, actorA).code, 403);                                        // he does not unmark
+  assert.equal(adm.unmarkStep(w.gid, a.id, own[0].id, adminActor(w.chair)).success, true);                       // an admin does (journaled)
+  assert.equal(adm.markStep(w.gid, a.id, own[0].id, adminActor(w.chair)).success, true);                         // and may mark for him
   // after the process is finished the link is dead
   adm.stop(w.gid, a.id, 'x', GP);
   assert.equal(adm.byToken(ca.page_token), null);
@@ -613,7 +715,7 @@ test('migration: a member who joined during the last month gets a process by han
   await adm.tick(groups.getGroup(w.gid));
   assert.equal(outbox(w.gid).length, 0);                                                                             // no message for the past stages
   assert.equal(adm.getRow(w.gid, r.id).status, 'done');
-  assert.equal(adm.stepsOf(r.id).length, 17);
+  assert.equal(adm.stepsOf(r.id).length, 15);
   assert.equal(adm.startForMember(w.gid, m, adminActor(w.chair)).code, 409);
   const old = member(w.gid, 'Старый Участник');
   dbm.db.prepare('UPDATE members SET createdAt = ? WHERE id = ?').run(new Date(clock.getTime() - 90 * 86400000).toISOString(), old);
@@ -627,7 +729,7 @@ test('constructor: stages, rows, sub-items and links - add / change / delete / r
   const w = world();
   const cl = createChecklist({ db: dbm.db, groups });
   const t0 = cl.get(w.gid);
-  assert.equal(t0.stages.length, 5); assert.equal(t0.stages.reduce((n, s) => n + s.steps.length, 0), 17);
+  assert.equal(t0.stages.length, 5); assert.equal(t0.stages.reduce((n, s) => n + s.steps.length, 0), 15);
   // stages
   const st = cl.addStage(w.gid, { title: 'Этап 6. Новый' }); assert.ok(st.id);
   assert.equal(cl.addStage(w.gid, { title: ' ' }).code, 400);
@@ -680,7 +782,7 @@ test('constructor: stages, rows, sub-items and links - add / change / delete / r
   // reset to the template of the regulation
   assert.equal(cl.resetToTemplate(w.gid).success, true);
   const t1 = cl.get(w.gid);
-  assert.equal(t1.stages.length, 5); assert.equal(t1.links.length, 0); assert.equal(t1.stages.reduce((n, s) => n + s.steps.length, 0), 17);
+  assert.equal(t1.stages.length, 5); assert.equal(t1.links.length, 0); assert.equal(t1.stages.reduce((n, s) => n + s.steps.length, 0), 15);
 });
 
 test('constructor: changes do not touch a running process (snapshot at the start); the order of rows does not change who gets what', async () => {
@@ -697,7 +799,7 @@ test('constructor: changes do not touch a running process (snapshot at the start
   assert.deepEqual(JSON.parse(adm.getRow(w.gid, c.id).links_json), []);                                              // the links of the new member are a snapshot too
   // a candidate accepted AFTER the change gets the new checklist
   const d = await accepted(w, 'После Правки');
-  assert.equal(adm.stepsOf(d.id).length, 16);
+  assert.equal(adm.stepsOf(d.id).length, 14);
   assert.equal(adm.stepsOf(d.id).some(s => s.action === 'Совсем другое действие'), true);
   assert.equal(JSON.parse(adm.getRow(w.gid, d.id).links_json).length, 1);
 });
@@ -736,8 +838,9 @@ test('group A does not see the applications, candidates and processes of group B
   assert.equal(cl.get(b.gid).stages[0].steps[0].action.includes('взлом'), false);
   // the same phone may exist in two groups
   const ph = phone();
-  assert.equal(adm.apply(a.gid, guest(a.gid, 'Тот Же Телефон', { ph }), GP).success, true);
-  assert.equal(adm.apply(b.gid, guest(b.gid, 'Тот Же Телефон', { ph }), GP).success, true);
+  guest(a.gid, 'Тот Же Телефон', { ph }); guest(b.gid, 'Тот Же Телефон', { ph });
+  assert.equal(adm.sendLink(a.gid, { name: 'Тот Же Телефон', phone: ph }, GP).success, true);
+  assert.equal(adm.sendLink(b.gid, { name: 'Тот Же Телефон', phone: ph }, GP).success, true);
   // the staff of group A never receives the messages of group B
   const aPhones = new Set(dbm.db.prepare('SELECT phone FROM members WHERE group_id = ?').all(a.gid).map(m => m.phone));
   assert.ok(outbox(b.gid).every(o => !aPhones.has(o.to_phone)));
@@ -777,7 +880,8 @@ test('a Hebrew group starts with the Hebrew checklist and Hebrew messages; the p
   assert.match(cl.get(w.gid).stages[0].title, /ועדת קבלה/);
   const c = await accepted(w, 'דני כהן');
   const toCand = sent.filter(s => s.phone === adm.getRow(w.gid, c.id).phone && !s.guest);
-  assert.match(toCand[0].text, /הדף האישי/);
+  assert.match(toCand[0].text, /בקשה ל-BNI/); assert.match(toCand[0].text, /bni\.test\/apply/);       // message 1: the application link in Hebrew
+  assert.match(toCand[1].text, new RegExp(`candidate\\?t=${adm.getRow(w.gid, c.id).page_token}`));   // message 2: his page
   assert.equal(adm.pageData(adm.getRow(w.gid, c.id)).group.language, 'he');
   assert.match(outbox(w.gid, 'step')[0].text, /מועד אחרון/);
 });

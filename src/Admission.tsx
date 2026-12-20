@@ -20,6 +20,9 @@ const D: Record<string, Record<string, string>> = {
     sendDays: 'Дней (N)', dueDays: 'Срок, дней (пусто — без срока)', recipients: 'Получатели', rc_responsible: 'Ответственный', rc_candidate: 'Кандидат', rc_admins: 'Админы', rc_coordinator: 'Куратор приёма', message: 'Текст сообщения', preview: 'Предпросмотр', test: 'Отправить тест себе',
     input: 'Выбор при выполнении', i_none: 'нет', i_ceremony_day: 'день приёма', i_mentor: 'наставник', i_position: 'функция', auto: 'Автоправило', a_none: 'нет', a_two_guests: 'гости кандидата (по настройке)', saved: 'Сохранено', stageWord: 'Этап', moveUp: 'Выше', moveDown: 'Ниже', sent: 'Отправлено', error: 'Ошибка',
     startProc: 'Запустить процесс для участника', readOnlyHint: 'Только просмотр',
+    st_link_sent: 'Ссылка отправлена', st_applied: 'Заявка подана', st_review: 'Проверка', send: 'Послать заявку', sendHint: 'Начните вводить имя или телефон: подсказки из истории гостей группы.', fName: 'Имя', fPhone: 'Телефон', submit: 'Отправить',
+    sentBy: 'Послал', review: 'Проверка началась', pickOne: 'Найдено несколько — выберите', noConsent: 'Нет согласия на сообщения — отправка невозможна', alreadyIs: 'Уже есть:', appUrl: 'Ссылка на заявку BNI группы', appUrlHint: 'Без этой ссылки кнопка «Послать заявку» недоступна.',
+    appUrlMissing: 'Ссылка на заявку BNI не задана (вкладка «Чек-лист»)', questionnaire: 'Анкета', plaqueName: 'Имя для таблички', plaqueProf: 'Сфера для таблички', referrers: 'Рекомендатели', photo: 'Фото', logo: 'Логотип', sentOk: 'Сообщения отправлены',
   },
   en: {
     tab: 'Admissions', work: 'In progress', archive: 'Archive', constructor: 'Checklist', empty: 'No applications', st_applicant: 'Applicant', st_candidate: 'Candidate', st_stopped: 'Stopped', st_rejected: 'Rejected', st_done: 'Joined',
@@ -34,6 +37,9 @@ const D: Record<string, Record<string, string>> = {
     sendDays: 'Days (N)', dueDays: 'Deadline, days (empty = none)', recipients: 'Recipients', rc_responsible: 'Responsible', rc_candidate: 'Candidate', rc_admins: 'Admins', rc_coordinator: 'Admission coordinator', message: 'Message text', preview: 'Preview', test: 'Send a test to myself',
     input: 'Choice when done', i_none: 'none', i_ceremony_day: 'ceremony day', i_mentor: 'mentor', i_position: 'function', auto: 'Automatic rule', a_none: 'none', a_two_guests: 'guests of the candidate (by setting)', saved: 'Saved', stageWord: 'Stage', moveUp: 'Up', moveDown: 'Down', sent: 'Sent', error: 'Error',
     startProc: 'Start a process for a member', readOnlyHint: 'View only',
+    st_link_sent: 'Link sent', st_applied: 'Applied', st_review: 'Review', send: 'Send application link', sendHint: 'Start typing a name or a phone: hints come from the guest history of the group.', fName: 'Name', fPhone: 'Phone', submit: 'Send',
+    sentBy: 'Sent by', review: 'Review started', pickOne: 'Several found: choose', noConsent: 'No consent to messages: cannot send', alreadyIs: 'Already exists:', appUrl: 'BNI application link of the group', appUrlHint: 'Without it the button "Send application link" is not available.',
+    appUrlMissing: 'The BNI application link is not set (tab "Checklist")', questionnaire: 'Questionnaire', plaqueName: 'Name for the plaque', plaqueProf: 'Profession for the plaque', referrers: 'Referrers', photo: 'Photo', logo: 'Logo', sentOk: 'Messages sent',
   },
   he: {
     tab: 'קבלת חברים', work: 'בתהליך', archive: 'ארכיון', constructor: 'צ׳ק-ליסט', empty: 'אין בקשות', st_applicant: 'מבקש', st_candidate: 'מועמד', st_stopped: 'הופסק', st_rejected: 'נדחה', st_done: 'הצטרף',
@@ -48,6 +54,9 @@ const D: Record<string, Record<string, string>> = {
     sendDays: 'ימים (N)', dueDays: 'מועד אחרון, ימים (ריק = ללא)', recipients: 'נמענים', rc_responsible: 'אחראי', rc_candidate: 'מועמד', rc_admins: 'מנהלים', rc_coordinator: 'רכז קבלה', message: 'נוסח ההודעה', preview: 'תצוגה מקדימה', test: 'שלח לי בדיקה',
     input: 'בחירה בעת הביצוע', i_none: 'ללא', i_ceremony_day: 'יום קבלה', i_mentor: 'חונך', i_position: 'תפקיד', auto: 'כלל אוטומטי', a_none: 'ללא', a_two_guests: 'אורחי המועמד (לפי הגדרה)', saved: 'נשמר', stageWord: 'שלב', moveUp: 'למעלה', moveDown: 'למטה', sent: 'נשלח', error: 'שגיאה',
     startProc: 'התחלת תהליך לחבר', readOnlyHint: 'צפייה בלבד',
+    st_link_sent: 'נשלח קישור', st_applied: 'הבקשה הוגשה', st_review: 'בבדיקה', send: 'שליחת בקשה', sendHint: 'התחילו להקליד שם או טלפון: הצעות מהיסטוריית האורחים של הקבוצה.', fName: 'שם', fPhone: 'טלפון', submit: 'שליחה',
+    sentBy: 'נשלח על ידי', review: 'הבדיקה החלה', pickOne: 'נמצאו כמה, בחרו', noConsent: 'אין הסכמה להודעות: לא ניתן לשלוח', alreadyIs: 'כבר קיים:', appUrl: 'קישור לבקשת BNI של הקבוצה', appUrlHint: 'בלי הקישור הכפתור "שליחת בקשה" לא זמין.',
+    appUrlMissing: 'קישור הבקשה ל-BNI לא הוגדר (לשונית "צ׳ק-ליסט")', questionnaire: 'שאלון', plaqueName: 'שם לשלט', plaqueProf: 'תחום לשלט', referrers: 'ממליצים', photo: 'תמונה', logo: 'לוגו', sentOk: 'ההודעות נשלחו',
   },
 }
 function useL() {
@@ -62,14 +71,14 @@ function useL() {
 
 interface Cand {
   id: number; status: string; name: string; phone: string; profession: string; ceremony_date: string | null; mentor_member_id: number | null; mentor_name: string
-  stage: string; done: number; total: number; overdue: number; member_id: number | null; stop_reason: string | null; archive_reason: string | null; archived_at: string | null
+  sent_by_name?: string; stage: string; done: number; total: number; overdue: number; member_id: number | null; stop_reason: string | null; archive_reason: string | null; archived_at: string | null
 }
 interface StepOut {
   id: number; stage_title: string; action: string; subitems: string[]; subdone: boolean[]; resp_type: string; responsible: string[]; waiting_mentor: boolean; due_days: number | null
   input_type: string; input_default: string; value: string; due_date: string | null; no_responsible: boolean; done_at: string | null; done_by: string | null; not_done: boolean; overdue: boolean; mine: boolean
 }
 interface Detail extends Cand {
-  email: string; page_link: string; guest_link: string; meeting_days: string[]; steps: StepOut[]; events: { at: string; actor: string; kind: string; text: string }[]
+  email: string; name_he?: string; birthday?: string; whatsapp?: string; photo?: string | null; logo?: string | null; plaque_name?: string; plaque_profession?: string; referrers?: string; profile_saved?: boolean; page_link: string; guest_link: string; meeting_days: string[]; steps: StepOut[]; events: { at: string; actor: string; kind: string; text: string }[]
   messages: { id: number; kind: string; to_name: string; status: string; created_at: string; text: string }[]; guests: { id: string; name: string; meetingDate: string; confirmed: number }[]
 }
 interface MemberLite { id: number; name: string; active: number }
@@ -87,30 +96,14 @@ function Modal({ children, onClose, wide }: { children: React.ReactNode; onClose
   )
 }
 
-// "Applied" button for the guest card: used by the guest list.
-export function ApplyButton({ api, guestId, name, onDone }: { api: Api; guestId: string; name: string; onDone: (msg: string, ok: boolean) => void }) {
-  const l = useL()
-  const [busy, setBusy] = useState(false)
-  return (
-    <button disabled={busy} title={l('apply')}
-      onClick={async () => {
-        if (!window.confirm(`${name}\n\n${l('applyConfirm')}`)) return
-        setBusy(true)
-        try {
-          const r = await api('/api/admission/apply', { method: 'POST', body: JSON.stringify({ guestId }) })
-          const j = await r.json().catch(() => ({}))
-          onDone(r.ok ? l('applied') : (j.error || l('error')), r.ok)
-        } finally { setBusy(false) }
-      }}
-      className="text-xs rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-medium px-2 py-1 whitespace-nowrap">{l('apply')}</button>
-  )
-}
-
 export default function AdmissionSection({ api, readOnly, isAdmin, focusId }: { api: Api; readOnly: boolean; isAdmin: boolean; focusId?: number | null }) {
   const l = useL()
   const [mode, setMode] = useState<'work' | 'archive' | 'constructor'>('work')
   const [rows, setRows] = useState<Cand[] | null>(null)
   const [open, setOpen] = useState<number | null>(focusId || null)
+  const [sending, setSending] = useState(false)
+  const [appUrl, setAppUrl] = useState<string | null>(null)
+  useEffect(() => { api('/api/admission/settings').then(r => r.ok ? r.json() : null).then(j => setAppUrl(j ? j.application_url : '')) }, [api, sending])
   const load = useCallback(async () => {
     const r = await api(`/api/admission/candidates${mode === 'archive' ? '?archive=1' : ''}`)
     if (r.ok) setRows(await r.json())
@@ -123,7 +116,8 @@ export default function AdmissionSection({ api, readOnly, isAdmin, focusId }: { 
   return (
     <div className="space-y-4 max-w-5xl">
       <h1 className="text-2xl font-bold text-gray-900">{l('tab')}</h1>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 items-center">
+        <button disabled={appUrl === ''} title={appUrl === '' ? l('appUrlMissing') : ''} onClick={() => setSending(true)} className={`${btn} bg-red-600 text-white disabled:opacity-40`}>{l('send')}</button>
         {tabBtn('work', l('work'))}{tabBtn('archive', l('archive'))}{isAdmin && tabBtn('constructor', l('constructor'))}
       </div>
       {mode === 'constructor' ? <Constructor api={api} /> : (
@@ -133,7 +127,8 @@ export default function AdmissionSection({ api, readOnly, isAdmin, focusId }: { 
             : rows.map(c => (
               <button key={c.id} onClick={() => setOpen(c.id)} className="w-full text-start px-4 py-3 border-b border-gray-50 hover:bg-gray-50 flex flex-wrap items-center gap-x-4 gap-y-1">
                 <span className="font-medium text-gray-900 min-w-[10rem]">{c.name}</span>
-                <span className={`text-xs px-2 py-0.5 rounded-full ${c.status === 'candidate' ? 'bg-green-100 text-green-700' : c.status === 'applicant' ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-600'}`}>{l(`st_${c.status}`)}</span>
+                <span className={`text-xs px-2 py-0.5 rounded-full ${c.status === 'candidate' ? 'bg-green-100 text-green-700' : ['link_sent', 'applied', 'review'].includes(c.status) ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-600'}`}>{l(`st_${c.status}`)}</span>
+                {c.sent_by_name && <span className="text-xs text-gray-500">{l('sentBy')}: {c.sent_by_name}</span>}
                 {c.stage && <span className="text-xs text-gray-500">{c.stage}</span>}
                 {c.ceremony_date && <span className="text-xs text-gray-600">{l('ceremony')}: {c.ceremony_date}</span>}
                 {c.mentor_name && <span className="text-xs text-gray-600">{l('mentor')}: {c.mentor_name}</span>}
@@ -144,6 +139,7 @@ export default function AdmissionSection({ api, readOnly, isAdmin, focusId }: { 
             ))}
         </div>
       )}
+      {sending && <SendModal api={api} onClose={() => setSending(false)} onSent={id => { setSending(false); load(); setOpen(id) }} />}
       {open !== null && <CandidateModal api={api} id={open} readOnly={readOnly} isAdmin={isAdmin} onClose={() => { setOpen(null); load() }} onChanged={load} />}
     </div>
   )
@@ -194,9 +190,10 @@ function CandidateModal({ api, id, readOnly, isAdmin, onClose, onChanged }: { ap
       {toast && <p className="text-xs text-green-700 mb-2">{toast}</p>}
       {live && (
         <div className="flex flex-wrap gap-2 mb-4">
-          {d.status === 'applicant' && editable && <button className={`${btn} bg-green-600 text-white`} onClick={() => act('/accept')}>{l('accept')}</button>}
-          {d.status === 'applicant' && editable && <button className={`${btn} bg-red-50 text-red-700`} onClick={() => { if (window.confirm(l('confirmReject'))) act('/reject') }}>{l('reject')}</button>}
-          {d.status === 'candidate' && editable && <button className={`${btn} bg-red-50 text-red-700`} onClick={() => setReason('')}>{l('stop')}</button>}
+          {['applied', 'link_sent'].includes(d.status) && (d.status === 'applied' || isAdmin) && <button className={`${btn} bg-blue-600 text-white`} onClick={() => act('/review')}>{l('review')}</button>}
+          {['applied', 'review'].includes(d.status) && <button className={`${btn} bg-green-600 text-white`} onClick={() => act('/accept')}>{l('accept')}</button>}
+          {['link_sent', 'applied', 'review'].includes(d.status) && <button className={`${btn} bg-red-50 text-red-700`} onClick={() => { if (window.confirm(l('confirmReject'))) act('/reject') }}>{l('reject')}</button>}
+          {['link_sent', 'applied', 'review', 'candidate'].includes(d.status) && <button className={`${btn} bg-red-50 text-red-700`} onClick={() => setReason('')}>{l('stop')}</button>}
           {d.status === 'candidate' && isAdmin && <button className={`${btn} bg-gray-100 text-gray-700`} onClick={() => { if (window.confirm(l('confirmJoin'))) act('/join') }}>{l('join')}</button>}
         </div>
       )}
@@ -225,6 +222,19 @@ function CandidateModal({ api, id, readOnly, isAdmin, onClose, onChanged }: { ap
           </label>
           <button className="text-xs text-blue-700 flex items-center gap-1 text-start" onClick={() => copy(d.page_link)}><Copy size={12} /> {l('link')}</button>
           <button className="text-xs text-blue-700 flex items-center gap-1 text-start" onClick={() => copy(d.guest_link)}><Copy size={12} /> {l('guestLink')}</button>
+        </div>
+      )}
+      {(d.profile_saved || d.photo || d.logo) && (
+        <div className="mb-4 rounded-xl border border-gray-100 p-3 text-sm">
+          <h3 className="text-sm font-bold text-gray-800 mb-2">{l('questionnaire')}</h3>
+          <div className="flex gap-3 items-start">
+            {d.photo && <img src={d.photo} alt="" className="w-16 h-16 rounded-lg object-cover" />}
+            {d.logo && <img src={d.logo} alt="" className="w-16 h-16 rounded-lg object-contain bg-gray-50" />}
+            <div className="text-xs text-gray-700 space-y-0.5">
+              <div>{l('plaqueName')}: {d.plaque_name || '—'}</div><div>{l('plaqueProf')}: {d.plaque_profession || '—'}</div>
+              {d.email && <div>{d.email}</div>}{d.birthday && <div>{d.birthday}</div>}{d.whatsapp && <div dir="ltr">{d.whatsapp}</div>}{d.referrers && <div>{l('referrers')}: <span dir="ltr">{d.referrers}</span></div>}
+            </div>
+          </div>
         </div>
       )}
       {stages.map(st => (
@@ -282,6 +292,59 @@ function CandidateModal({ api, id, readOnly, isAdmin, onClose, onChanged }: { ap
   )
 }
 
+// ─── "Послать заявку": a name OR a phone with hints from the guest history ───
+interface Hint { name: string; phone: string; consent: boolean; owner: string | null }
+function SendModal({ api, onClose, onSent }: { api: Api; onClose: () => void; onSent: (id: number) => void }) {
+  const l = useL()
+  const [name, setName] = useState('')
+  const [phone, setPhone] = useState('')
+  const [hints, setHints] = useState<Hint[]>([])
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [warn, setWarn] = useState('')
+  const lookup = async (q: string, from: 'name' | 'phone') => {
+    if (q.trim().length < 2) { setHints([]); return }
+    const r = await api(`/api/admission/suggest?q=${encodeURIComponent(q)}`)
+    const list: Hint[] = r.ok ? await r.json() : []
+    setHints(list)
+    if (list.length === 1 && from === 'phone' && list[0].phone.endsWith(q.replace(/\D/g, '').replace(/^0+/, '')) && q.replace(/\D/g, '').length >= 9) pick(list[0])
+  }
+  const pick = (h: Hint) => { setName(h.name); setPhone(h.phone); setHints([]); setWarn(h.owner ? `${l('alreadyIs')} ${h.owner}` : h.consent ? '' : l('noConsent')) }
+  const submit = async () => {
+    setErr(''); setBusy(true)
+    try {
+      const r = await api('/api/admission/send', { method: 'POST', body: JSON.stringify({ name, phone }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) setErr(j.code_name === 'no_consent' ? l('noConsent') : j.code_name === 'application_url_missing' ? l('appUrlMissing') : (j.error || l('error'))); else onSent(j.id)
+    } finally { setBusy(false) }
+  }
+  return (
+    <Modal onClose={onClose}>
+      <h2 className="text-lg font-bold mb-1">{l('send')}</h2>
+      <p className="text-xs text-gray-500 mb-3">{l('sendHint')}</p>
+      <label className="text-xs text-gray-500 block">{l('fName')}
+        <input className={input} value={name} autoFocus onChange={e => { setName(e.target.value); setWarn(''); lookup(e.target.value, 'name') }} /></label>
+      <label className="text-xs text-gray-500 block mt-2">{l('fPhone')}
+        <input className={input} dir="ltr" value={phone} onChange={e => { setPhone(e.target.value); setWarn(''); lookup(e.target.value, 'phone') }} /></label>
+      {hints.length > 0 && (
+        <div className="mt-2 border border-gray-200 rounded-lg divide-y divide-gray-100">
+          <p className="text-xs text-gray-500 px-2 py-1">{hints.length > 1 ? l('pickOne') : ''}</p>
+          {hints.map(h => (
+            <button key={h.phone} onClick={() => pick(h)} className="w-full text-start px-2 py-1.5 text-sm hover:bg-gray-50 flex justify-between gap-2">
+              <span>{h.name}</span><span dir="ltr" className="text-gray-500">{h.phone}{h.consent ? '' : ' ⚠'}</span></button>
+          ))}
+        </div>
+      )}
+      {warn && <p className="text-sm text-amber-700 mt-2">{warn}</p>}
+      {err && <p className="text-sm text-red-600 mt-2">{err}</p>}
+      <div className="flex gap-2 mt-4">
+        <button disabled={busy || !phone.trim()} onClick={submit} className={`${btn} bg-red-600 text-white disabled:opacity-40`}>{l('submit')}</button>
+        <button onClick={onClose} className={`${btn} bg-gray-100`}>{l('cancel')}</button>
+      </div>
+    </Modal>
+  )
+}
+
 // ─── Constructor (admins) ──────────────────────────────────────────────
 
 interface StepDef {
@@ -298,11 +361,13 @@ function Constructor({ api }: { api: Api }) {
   const [err, setErr] = useState('')
   const [edit, setEdit] = useState<{ stageId: number; step: StepDef | null } | null>(null)
   const [delStage, setDelStage] = useState<StageDef | null>(null)
+  const [appUrl, setAppUrl] = useState('')
   const [members, setMembers] = useState<MemberLite[]>([])
   const [positions, setPositions] = useState<PosLite[]>([])
   const load = useCallback(async () => { const r = await api('/api/admission/checklist'); if (r.ok) setData(await r.json()) }, [api])
   useEffect(() => {
     load()
+    api('/api/admission/settings').then(r => r.ok ? r.json() : null).then(j => j && setAppUrl(j.application_url))
     api('/api/members').then(r => r.ok ? r.json() : []).then((m: MemberLite[]) => setMembers(m.filter(x => x.active)))
     api('/api/positions').then(r => r.ok ? r.json() : { positions: [] }).then(j => setPositions(j.positions || []))
   }, [api, load])
@@ -321,6 +386,11 @@ function Constructor({ api }: { api: Api }) {
   return (
     <div className="space-y-4">
       {err && <p className="text-sm text-red-600">{err}</p>}
+      <div className="bg-white rounded-2xl shadow-sm p-3">
+        <h3 className="font-bold text-gray-900 mb-1">{l('appUrl')}</h3>
+        <input className={input} dir="ltr" value={appUrl} placeholder="https://bni.co.il/iw/applicationregistration?chapterId=…" onChange={e => setAppUrl(e.target.value)} onBlur={() => call('/settings', 'PUT', { application_url: appUrl })} />
+        <p className="text-xs text-gray-500 mt-1">{l('appUrlHint')}</p>
+      </div>
       <div className="flex flex-wrap gap-2">
         <button className={`${btn} bg-gray-900 text-white flex items-center gap-1`} onClick={async () => { const t = window.prompt(l('stageWord')); if (t) call('/stages', 'POST', { title: t }) }}><Plus size={14} />{l('addStage')}</button>
         <button className={`${btn} bg-gray-100 text-gray-700`} onClick={() => { if (window.confirm(l('resetConfirm'))) call('/checklist/reset', 'POST', { confirm: true }) }}>{l('reset')}</button>

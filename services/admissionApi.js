@@ -23,7 +23,11 @@ function createStaffRouter({ admission, checklist, actorOf, identify }) {
   r.get('/candidates/:id', (req, res) => { const d = admission.detail(gid(req), Number(req.params.id)); return d ? res.json(d) : res.status(404).json({ error: 'candidate not found' }); });
   r.get('/meeting-days', (req, res) => res.json(admission.meetingDays(gid(req))));
 
-  r.post('/apply', wrap(async (req, res) => reply(res, admission.apply(gid(req), String((req.body || {}).guestId || ''), actor(req)), 201)));
+  r.get('/suggest', (req, res) => res.json(admission.suggest(gid(req), req.query.q)));
+  r.get('/settings', (req, res) => res.json({ application_url: admission.applicationUrl(gid(req)) }));
+  r.put('/settings', (req, res) => reply(res, admission.setApplicationUrl(gid(req), (req.body || {}).application_url)));
+  r.post('/send', wrap(async (req, res) => reply(res, admission.sendLink(gid(req), req.body || {}, actor(req)), 201)));
+  r.post('/candidates/:id/review', wrap(async (req, res) => reply(res, admission.startReview(gid(req), Number(req.params.id), actor(req)))));
   r.post('/candidates/:id/accept', wrap(async (req, res) => reply(res, admission.accept(gid(req), Number(req.params.id), actor(req)))));
   r.post('/candidates/:id/reject', wrap(async (req, res) => reply(res, admission.reject(gid(req), Number(req.params.id), actor(req)))));
   r.post('/candidates/:id/stop', wrap(async (req, res) => reply(res, admission.stop(gid(req), Number(req.params.id), (req.body || {}).reason, actor(req)))));
@@ -87,6 +91,7 @@ function createPageHandlers({ admission }) {
       admission.setPhoto(req.cand.group_id, req.cand.id, field, req.file.filename);
       return res.json({ success: true, url: `/uploads/${req.file.filename}` });
     },
+    applied: (req, res) => reply(res, admission.markApplied(req.cand.group_id, req.cand.id, actor(req))),
     done: (req, res) => reply(res, admission.markStep(req.cand.group_id, req.cand.id, Number(req.params.sid), actor(req))),
     sub: (req, res) => reply(res, admission.setSubitem(req.cand.group_id, req.cand.id, Number(req.params.sid), (req.body || {}).index, !!(req.body || {}).checked, actor(req))),
   };

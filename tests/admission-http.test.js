@@ -49,7 +49,9 @@ test('start: the real server', async () => {
 
 test('the admission API needs a session; the page of a candidate and its API are public', async () => {
   assert.equal((await call('GET', '/api/admission/candidates')).status, 401);
-  assert.equal((await call('POST', '/api/admission/apply', { body: {} })).status, 401);
+  assert.equal((await call('POST', '/api/admission/send', { body: {} })).status, 401);
+  assert.equal((await call('GET', '/api/admission/suggest?q=abc')).status, 401);
+  assert.equal((await call('POST', '/api/candidate-page/' + 'x'.repeat(40) + '/applied')).status, 404);        // public, but the token decides
   const page = await call('GET', '/candidate');
   assert.equal(page.status, 200); assert.match(page.res.headers.get('x-robots-tag') || '', /noindex/);
   assert.equal((await call('GET', '/api/candidate-page/short')).status, 404);
@@ -57,17 +59,37 @@ test('the admission API needs a session; the page of a candidate and its API are
 });
 
 test('a person with the group password applies, accepts and works with the checklist; the constructor, unmarking, restoring, manual joining and starting are for admins', async () => {
-  const ap = await call('POST', '/api/admission/apply', { token: gp, body: { guestId: guestOfA } });
+  // the link of the application is set by an admin (the constructor); without it the button is not available
+  assert.equal((await call('GET', '/api/admission/settings', { token: gp })).body.application_url, 'https://bni.co.il/iw/applicationregistration?chapterId=42962');   // group 1: seeded
+  assert.equal((await call('GET', '/api/admission/settings', { token: adminB.token, group: B })).body.application_url, '');                                 // another group: empty until filled
+  assert.equal((await call('POST', '/api/admission/send', { token: adminB.token, group: B, body: { name: 'Гость Заявитель', phone: '0541230001' } })).status, 409);       // not available
+  assert.equal((await call('PUT', '/api/admission/settings', { token: gp, body: { application_url: 'https://bni.test/apply?chapterId=1' } })).status, 403);
+  assert.equal((await call('PUT', '/api/admission/settings', { token: admin.token, body: { application_url: 'javascript:alert(1)' } })).status, 400);
+  assert.equal((await call('PUT', '/api/admission/settings', { token: admin.token, body: { application_url: 'https://bni.test/apply?chapterId=1' } })).status, 200);
+  // hints from the guest history (a member of the group may ask)
+  const hints = await call('GET', '/api/admission/suggest?q=' + encodeURIComponent('Заявит'), { token: gp });
+  assert.equal(hints.body.length, 1); assert.equal(hints.body[0].consent, true);
+  assert.deepEqual((await call('GET', '/api/admission/suggest?q=' + encodeURIComponent('Заявит'), { token: adminB.token, group: B })).body, []);
+  const ap = await call('POST', '/api/admission/send', { token: gp, body: { name: 'Гость Заявитель', phone: '0541230001' } });
   assert.equal(ap.status, 201, JSON.stringify(ap.body));
   cand.push(ap.body.id);
-  assert.equal((await call('POST', '/api/admission/apply', { token: gp, body: { guestId: guestOfA } })).status, 409);       // the same phone: a candidate already
+  assert.equal((await call('POST', '/api/admission/send', { token: gp, body: { name: 'Гость Заявитель', phone: '0541230001' } })).status, 409);       // the same phone: a candidate already
   const list = await call('GET', '/api/admission/candidates', { token: gp });
-  assert.deepEqual(list.body.map(c => c.id), [cand[0]]); assert.equal(list.body[0].status, 'applicant');
+  assert.deepEqual(list.body.map(c => c.id), [cand[0]]); assert.equal(list.body[0].status, 'link_sent'); assert.equal(list.body[0].sent_by_name, 'пароль группы');
   assert.equal((await call('GET', '/api/members', { token: gp })).body.some(m => m.name === 'Гость Заявитель'), false);       // not in the tab "Участники"
+  // the candidate marks "Я отправил заявку" on his page; before that the review cannot start
+  assert.equal((await call('POST', `/api/admission/candidates/${cand[0]}/review`, { token: gp })).status, 409);
+  const t0 = new URL((await call('GET', `/api/admission/candidates/${cand[0]}`, { token: gp })).body.page_link).searchParams.get('t');
+  const pg = await call('GET', `/api/candidate-page/${t0}`);
+  assert.equal(pg.body.status, 'link_sent'); assert.equal(pg.body.can_mark_applied, true); assert.match(pg.body.application_url, /chapterId=1$/);
+  assert.equal(pg.body.steps.length, 0); assert.ok(!pg.body.guest_link);              // no process, no guest link yet
+  assert.equal((await call('POST', `/api/candidate-page/${t0}/applied`)).status, 200);
+  assert.equal((await call('POST', `/api/candidate-page/${t0}/applied`)).status, 409);
+  assert.equal((await call('POST', `/api/admission/candidates/${cand[0]}/review`, { token: gp })).status, 200);
   const acc = await call('POST', `/api/admission/candidates/${cand[0]}/accept`, { token: gp });
   assert.equal(acc.status, 200, JSON.stringify(acc.body));
   const d = (await call('GET', `/api/admission/candidates/${cand[0]}`, { token: gp })).body;
-  assert.equal(d.status, 'candidate'); assert.equal(d.steps.length, 17); assert.match(d.page_link, /\/candidate\?t=/); assert.match(d.guest_link, /cref=/);
+  assert.equal(d.status, 'candidate'); assert.equal(d.steps.length, 15); assert.match(d.page_link, /\/candidate\?t=/); assert.match(d.guest_link, /cref=/);
   // the group password may mark
   const step = d.steps.find(s => s.resp_type === 'position');
   const mk = await call('POST', `/api/admission/candidates/${cand[0]}/steps/${step.id}/done`, { token: gp });
@@ -90,7 +112,7 @@ test('the personal page: the token is the only key; own steps are marked, others
   const d = (await call('GET', `/api/admission/candidates/${cand[0]}`, { token: admin.token })).body;
   const t = new URL(d.page_link).searchParams.get('t');
   const page = await call('GET', `/api/candidate-page/${t}`);
-  assert.equal(page.status, 200); assert.equal(page.body.name, 'Гость Заявитель'); assert.equal(page.body.group.language, 'ru'); assert.equal(page.body.total, 17);
+  assert.equal(page.status, 200); assert.equal(page.body.name, 'Гость Заявитель'); assert.equal(page.body.group.language, 'ru'); assert.equal(page.body.total, 15);
   assert.match(page.res.headers.get('cache-control') || '', /no-store/);
   const own = page.body.steps.find(s => s.mine), other = page.body.steps.find(s => !s.mine);
   assert.equal((await call('POST', `/api/candidate-page/${t}/steps/${own.id}/done`)).status, 200);

@@ -36,6 +36,7 @@ const PUBLIC_ROUTES = [
   ['PATCH', '/api/candidate-page/:token/profile'],
   ['POST',  '/api/candidate-page/:token/photo'],
   ['POST',  '/api/candidate-page/:token/logo'],
+  ['POST',  '/api/candidate-page/:token/applied'],
   ['POST',  '/api/candidate-page/:token/steps/:sid/done'],
   ['POST',  '/api/candidate-page/:token/steps/:sid/sub'],
   // guest.html shows the presentation of the day

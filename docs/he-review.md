@@ -458,17 +458,59 @@ UI texts: the dictionary `D.he` in `src/Admission.tsx` and `admission.tab` in `s
 {payment_url}]]
 ```
 
-### `candidate_approved`
+### `candidate_application_link`
 
 ```
-שלום {candidate_first_name}! 🎉
+שלום {candidate_first_name}! 👋
 
-הבקשה שלך להצטרף ל-{group_name} אושרה.
+להצטרפות לקבוצה {group_name} יש לשלוח בקשה ל-BNI בקישור:
+{application_url}
 
-זהו הדף האישי שלך כמועמד: מלא/י את הפרטים, עקוב/י אחר מהלך הקבלה וסמן/י את הצעדים שלך:
+לאחר מכן סמנו בדף האישי שלכם "שלחתי בקשה" (הקישור לדף יגיע בהודעה הבאה).
+```
+
+### `candidate_page`
+
+```
+זהו הדף האישי שלכם כמועמדים ל-{group_name}: מלאו את הטופס, סמנו שליחת בקשה, עקבו אחר מהלך הקבלה וסמנו את הצעדים שלכם:
 {candidate_page_link}
 
 הקישור אישי, אין להעביר אותו לאחרים.
+```
+
+### `admission_applied`
+
+```
+📝 {candidate_name} ({candidate_phone}) הגיש/ה בקשה ל-BNI. התחילו בבדיקה:
+{checklist_link}
+```
+
+### `admission_not_applied`
+
+```
+⏳ {candidate_name} ({candidate_phone}) לא סימן/ה הגשת בקשה {days} ימים אחרי שליחת הקישור.
+{checklist_link}
+```
+
+### `admission_presenter_data`
+
+```
+קליטת חבר חדש ב-{group_name}. נתוני המועמד/ת למצגת ולשלט:
+
+👤 {candidate_name}
+שם לשלט: {plaque_name}
+תחום עיסוק: {plaque_profession}
+📞 {candidate_phone}
+[[תמונה: {photo_link}]]
+[[לוגו: {logo_link}]]
+🔗 הטופס והתהליך: {checklist_link}
+```
+
+### `admission_status`
+
+```
+🔄 {candidate_name}: סטטוס "{status}" ({actor}).
+{checklist_link}
 ```
 
 ### `admission_step`
@@ -577,8 +619,6 @@ UI texts: the dictionary `D.he` in `src/Admission.tsx` and `admission.tab` in `s
   - message: קליטת חבר חדש ב-{group_name}. מונית למנטור/ית: ⏎  ⏎ {step_action} ⏎  ⏎ יום הקבלה: {ceremony_date}
 - לקבל מהמועמד/ת תמונה, לוגו, שם ותחום עיסוק (למצגת ולשלט השולחן).
   - message: קליטת חבר חדש ב-{group_name}. עליך לקבל מהמועמד/ת נתונים למצגת. סמנו כשהכול התקבל: ⏎  ⏎ {step_action}
-- למלא את פרטי הפרופיל בדף האישי.
-- לשלוח תמונה ולוגו.
 - להזמין שני אורחים ליום הקבלה.
 
 **שלב 4. בדיקה אחרונה — יו"ר הקבוצה**
@@ -596,3 +636,8 @@ UI texts: the dictionary `D.he` in `src/Admission.tsx` and `admission.tab` in `s
   - message: קליטת חבר חדש ב-{group_name}. {candidate_name} הצטרף/ה לקבוצה. קבעו תפקיד בקבוצה: ⏎  ⏎ {step_action}
 - לקבוע את תחום העיסוק של החבר/ה החדש/ה למצגת.
   - message: קליטת חבר חדש ב-{group_name}. {candidate_name} הצטרף/ה לקבוצה. הצעד שלך: ⏎  ⏎ {step_action}
+
+## Task 21 — edit a guest (UI texts in `src/GuestEdit.tsx`, DRAFTS)
+
+עריכה · פרטי האורח · שם · טלפון · לא חובה. פורמט 05X-XXXXXXX. · מקצוע · אימייל · מזמין · BNI · סוג · אורח · ממלא מקום · שמירה · ביטול · היסטוריה · אין שינויים ·
+ייתכן כפל: הטלפון הזה כבר רשום לאותה פגישה: · לשמור בכל זאת · הסכמה להודעות (בוטלה בשינוי הטלפון) · רשומת מועמד מנוהלת על ידי תהליך הקבלה

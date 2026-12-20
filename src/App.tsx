@@ -14,7 +14,8 @@ import { clsx } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { motion, AnimatePresence } from 'framer-motion'
 import { pickDefaultMeeting } from './pickMeeting'
-import AdmissionSection, { ApplyButton } from './Admission'
+import AdmissionSection from './Admission'
+import GuestEditModal, { type GuestPatch } from './GuestEdit'
 
 const cn = (...args: Parameters<typeof clsx>) => twMerge(clsx(...args))
 const RED = '#dc2626'
@@ -1240,6 +1241,11 @@ function GuestsSection() {
   const [editingSpecialty, setEditingSpecialty] = useState<string | null>(null)
   const [specialtyDraft, setSpecialtyDraft] = useState('')
   const [deleteConfirm, setDeleteConfirm] = useState<Guest | null>(null)
+  const [editGuest, setEditGuest] = useState<Guest | null>(null)
+  const applyEdit = (id: string, p: GuestPatch, affected: { id: string; visitsAll?: number; visits12m?: number }[]) => {
+    const by = new Map(affected.map(a => [a.id, a]))
+    mutateGuests(gs => gs.map(g => g.id === id ? { ...g, ...p } : by.has(g.id) ? { ...g, visitsAll: by.get(g.id)!.visitsAll, visits12m: by.get(g.id)!.visits12m } : g))
+  }
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [allGuests, setAllGuests] = useState<Guest[] | null>(null)
 
@@ -1332,10 +1338,6 @@ function GuestsSection() {
     if (g.confirmed === -1) return <span title={when} className="text-xs font-medium text-red-500 whitespace-nowrap">❌ {t('ui.declined')}</span>
     return <span className="text-xs text-gray-400 whitespace-nowrap">⏳ {t('ui.confirmedNo')}</span>
   }
-
-  // one button on the guest card (task 20): the guest has handed in the application to join (pressed by the head of the admission committee)
-  const applyBtn = (g: Guest) => (g.candidate_id || g.guest_type === 'sub' || !g.phone) ? null
-    : <ApplyButton api={api} guestId={g.id} name={g.name} onDone={(m, ok) => { setToastMsg(m); setTimeout(() => setToastMsg(''), 4000); if (ok) mutateGuests(gs => gs.map(x => x.id === g.id ? { ...x, candidate_id: -1 } : x)) }} />
 
   const waButton = (g: Guest, extra: string) => ro ? (
     <span className={cn('px-2 py-1 rounded-full text-xs font-medium', extra, g.wa_enabled ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500')}>
@@ -1436,6 +1438,7 @@ function GuestsSection() {
           {toastMsg}
         </div>
       )}
+      {editGuest && <GuestEditModal api={api} guest={editGuest} onClose={() => setEditGuest(null)} onSaved={applyEdit} />}
       {deleteConfirm && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl p-6 shadow-xl max-w-sm w-full">
@@ -1583,9 +1586,9 @@ function GuestsSection() {
                   {waButton(g, 'min-h-[44px] px-4')}
                   {confirmBadge(g)}
                   {payCell(g, 'min-h-[44px] min-w-[44px]')}
-                  {applyBtn(g)}
+                  {!ro && <button onClick={() => setEditGuest(g)} className="ml-auto min-h-[44px] px-3 text-sm text-blue-700">{t('ui.editGuest', { defaultValue: 'Изменить' })}</button>}
                   {!ro && <button onClick={() => setDeleteConfirm(g)} title={t('ui.deleteGuest')}
-                    className="ml-auto min-h-[44px] min-w-[44px] flex items-center justify-center text-gray-300 hover:text-red-500">
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center text-gray-300 hover:text-red-500">
                     <Trash2 size={16} />
                   </button>}
                 </div>
@@ -1621,7 +1624,7 @@ function GuestsSection() {
                   </td>
                   <td className="px-4 py-3 text-gray-500 hidden md:table-cell">{specialtyCell(g)}</td>
                   <td className="px-4 py-3 text-gray-500 hidden md:table-cell">{g.invitedBy}</td>
-                  <td className="px-4 py-3">{typeBadge(g)} {applyBtn(g)}</td>
+                  <td className="px-4 py-3">{typeBadge(g)}</td>
                   <td className="px-4 py-3 text-gray-500 whitespace-nowrap" title={t('ui.visitsHint')}>{visitsCell(g)}</td>
                   <td className="px-4 py-3">{waButton(g, '')}</td>
                   <td className="px-4 py-3">{confirmBadge(g)}</td>
@@ -1629,6 +1632,7 @@ function GuestsSection() {
                   {!searchMode && <td className="px-4 py-3 text-gray-500 hidden lg:table-cell">{g.email}</td>}
                   {searchMode && <td className="px-4 py-3 text-gray-500" style={{ whiteSpace: 'nowrap' }}>{g.meetingDate}</td>}
                   <td className="px-4 py-3">
+                    {!ro && <button onClick={() => setEditGuest(g)} className="text-xs text-blue-700 hover:underline me-2">{t('ui.editGuest', { defaultValue: 'Изменить' })}</button>}
                     {!ro && <button onClick={() => setDeleteConfirm(g)} title={t('ui.deleteGuest')}
                       className="text-gray-300 hover:text-red-500 transition-colors">
                       <Trash2 size={14} />

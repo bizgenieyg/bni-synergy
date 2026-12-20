@@ -178,7 +178,7 @@ test('a new Hebrew group gets the Hebrew drafts; the list has who/when data and 
   assert.match(msgs.birthday(H, { name: 'דן לוי' }), /^🎂 מזל טוב ליום ההולדת, דן!/);
   const list = msgs.list(H);
   assert.equal(list.length, Object.keys(defaults.KEYS).length);
-  assert.deepEqual(list.filter(x => x.locked).map(x => x.key).sort(), ['admission_ceremony_failed', 'candidate_approved', 'password_admin_welcome', 'password_forgot', 'password_group', 'password_group_changed', 'password_new']);
+  assert.deepEqual(list.filter(x => x.locked).map(x => x.key).sort(), ['admission_ceremony_failed', 'candidate_application_link', 'candidate_page', 'password_admin_welcome', 'password_forgot', 'password_group', 'password_group_changed', 'password_new']);
   msgs.save(H, 'catalog', { body: 'x {group_name}' }, null);
   assert.ok(msgs.list(H).find(x => x.key === 'catalog').updated_at);
   // a Hebrew group renders the date in Hebrew

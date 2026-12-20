@@ -363,8 +363,8 @@ const MEMBER_WRITES = [
   ['POST',   /^\/api\/members\/\d+\/group-password\/send$/],
   ['POST',   /^\/api\/meeting-stats$/],
   // admission of new members (task 20): the committee works with the group password; the constructor, unmarking, restoring, manual joining stay with admins
-  ['POST',   /^\/api\/admission\/apply$/],
-  ['POST',   /^\/api\/admission\/candidates\/\d+\/(accept|reject|stop)$/],
+  ['POST',   /^\/api\/admission\/send$/],
+  ['POST',   /^\/api\/admission\/candidates\/\d+\/(review|accept|reject|stop)$/],
   ['PATCH',  /^\/api\/admission\/candidates\/\d+\/profile$/],
   ['PUT',    /^\/api\/admission\/candidates\/\d+\/(ceremony|mentor)$/],
   ['PUT',    /^\/api\/admission\/candidates\/\d+\/steps\/\d+\/position$/],
@@ -918,6 +918,20 @@ app.get('/api/members/:id/changes', staffAdmin, (req, res) => {
   if (!m || m.group_id !== req.groupId) return res.status(404).json({ error: 'Участник не найден' });
   res.json(memberChanges.list(req.groupId, m.id));
 });
+
+// Task 21: an admin (personal password) or the owner edits a guest; the group password (role member) gets 403 from the guard
+// (it is not in MEMBER_WRITES). The journal of the changes is for admins too (the link "История" in the edit form).
+const guestEdit = require('./services/guestEdit').createGuestEdit({ dbm: db });
+app.put('/api/guests/:id', staffAdmin, (req, res) => {
+  const out = guestEdit.edit(req.groupId, req.params.id, req.body, actorOf(req));
+  if (out.error) { const { code, ...rest } = out; return res.status(code || 400).json(rest); }
+  res.json(out);
+});
+app.get('/api/guests/:id/changes', staffAdmin, (req, res) => {
+  const g = db.getGuestById(req.params.id);
+  if (!g || g.group_id !== req.groupId) return res.status(404).json({ error: 'guest not found' });
+  res.json(guestEdit.list(req.groupId, g.id));
+});
 app.post('/api/member-changes/:id/revert', staffAdmin, (req, res) => {
   const out = memberChanges.revert(req.groupId, Number(req.params.id), actorOf(req));
   passwordReply(res, out);
@@ -989,6 +1003,7 @@ app.get('/api/candidate-page/:token', candPage.open, candPage.page);
 app.patch('/api/candidate-page/:token/profile', candPage.open, candPage.profile);
 app.post('/api/candidate-page/:token/photo', candPage.open, candPage.setField('photo'), candidateUpload.single('file'), candPage.file('photo'));
 app.post('/api/candidate-page/:token/logo', candPage.open, candPage.setField('logo'), candidateUpload.single('file'), candPage.file('logo'));
+app.post('/api/candidate-page/:token/applied', candPage.open, candPage.applied);
 app.post('/api/candidate-page/:token/steps/:sid/done', candPage.open, candPage.done);
 app.post('/api/candidate-page/:token/steps/:sid/sub', candPage.open, candPage.sub);
 app.get('/candidate', (req, res) => res.set({ 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }).sendFile(path.join(__dirname, 'public', 'candidate.html')));

@@ -2,7 +2,7 @@
 
 // Task 20: tables of the admission of a new member (application -> candidate -> member). Everything is per group (group_id).
 //
-//  candidates          the applicant / candidate. Status: applicant | candidate | stopped | rejected | done  (done = joined)
+//  candidates          the person in the process. Status: link_sent -> applied -> review -> candidate -> done (done = joined); out: rejected | stopped
 //  admission_stages    the constructor of the group: stages (display only)
 //  admission_steps     the constructor of the group: rows of the checklist
 //  admission_links     the constructor of the group: "title + link" for the new member
@@ -15,7 +15,7 @@ function ensureSchema(db) {
     CREATE TABLE IF NOT EXISTS candidates (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       group_id INTEGER NOT NULL,
-      status TEXT NOT NULL DEFAULT 'applicant',
+      status TEXT NOT NULL DEFAULT 'link_sent',
       name TEXT NOT NULL,
       name_he TEXT NOT NULL DEFAULT '',
       phone TEXT NOT NULL,
@@ -101,6 +101,13 @@ function ensureSchema(db) {
   for (const [col, def] of [['candidate_id', 'INTEGER'], ['invited_by_candidate_id', 'INTEGER']]) {
     try { db.exec(`ALTER TABLE guests ADD COLUMN ${col} ${def}`); } catch { /* already there */ }
   }
+  // the revised task 20: who sent the link, dates of every change of the status, the questionnaire for the plaque and the referrers
+  for (const [col, def] of [['sent_by_kind', "TEXT NOT NULL DEFAULT ''"], ['sent_by_name', "TEXT NOT NULL DEFAULT ''"], ['link_sent_at', 'TEXT'], ['applied_at', 'TEXT'], ['review_at', 'TEXT'],
+    ['rejected_at', 'TEXT'], ['stopped_at', 'TEXT'], ['prev_status', "TEXT NOT NULL DEFAULT ''"], ['not_applied_notice_at', 'TEXT'], ['profile_saved_at', 'TEXT'],
+    ['plaque_name', "TEXT NOT NULL DEFAULT ''"], ['plaque_profession', "TEXT NOT NULL DEFAULT ''"], ['referrers', "TEXT NOT NULL DEFAULT ''"]]) {
+    try { db.exec(`ALTER TABLE candidates ADD COLUMN ${col} ${def}`); } catch { /* already there */ }
+  }
+  db.exec("UPDATE candidates SET status = 'review' WHERE status = 'applicant'");       // the first version of task 20 had "applicant"
   db.exec('CREATE INDEX IF NOT EXISTS idx_guests_candidate ON guests(candidate_id); CREATE INDEX IF NOT EXISTS idx_guests_inv_cand ON guests(invited_by_candidate_id);');
 }
 

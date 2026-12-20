@@ -360,15 +360,31 @@ function seedPositionsOnStart(db, file, { getFlag, setFlag, groupId = DEFAULT_GR
 // match exactly ONE active member of the group goes to the log. The existing positions of these members stay.
 const ADMISSION_POSITIONS_FLAG = 'admission_positions_added';
 const ADMISSION_ASSIGN_FLAG = 'admission_assignments_seeded';
+// v2 (the revised task 20): "Глава обучения" (education_head) became "Команда обучения" (education_team, its head assigns the mentor);
+// the assignments of group 1 and its settings (the link to the BNI application) are read again, INSERT OR IGNORE: nothing that exists changes.
+const ADMISSION_V2_FLAG = 'admission_positions_v2';
+const EDUCATION_NAMES = { he: 'צוות חינוך', ru: 'Команда обучения', en: 'Education team' };
 function seedAdmissionPositions(db, positionsFile, assignmentsFile, { getFlag, setFlag, groupId = DEFAULT_GROUP_ID, log = console.log }) {
   const out = { positions: 0, assigned: 0, unmatched: [] };
   if (!fs.existsSync(positionsFile)) return out;
-  if (!getFlag(ADMISSION_POSITIONS_FLAG)) {
-    const list = (JSON.parse(fs.readFileSync(positionsFile, 'utf8')).positions || []).filter(p => p.admission);
-    for (const g of db.prepare('SELECT id FROM groups').all()) out.positions += seedPositions(db, { positions: list }, { groupId: g.id, log }).positions;
+  const list = (JSON.parse(fs.readFileSync(positionsFile, 'utf8')).positions || []).filter(p => p.admission);
+  if (!getFlag(ADMISSION_POSITIONS_FLAG) || !getFlag(ADMISSION_V2_FLAG)) {
+    for (const g of db.prepare('SELECT id FROM groups').all()) {
+      if (getFlag(ADMISSION_POSITIONS_FLAG) && !getFlag(ADMISSION_V2_FLAG)) {
+        const old = db.prepare("SELECT id FROM positions WHERE group_id = ? AND code = 'education_head'").get(g.id);
+        if (old && !db.prepare("SELECT 1 FROM positions WHERE group_id = ? AND code = 'education_team'").get(g.id)) {
+          db.prepare("UPDATE positions SET code = 'education_team', name_he = ?, name_ru = ?, name_en = ? WHERE id = ?").run(EDUCATION_NAMES.he, EDUCATION_NAMES.ru, EDUCATION_NAMES.en, old.id);
+          db.prepare('UPDATE member_positions SET is_head = 1 WHERE position_id = ?').run(old.id);
+        }
+        for (const t of ['admission_steps', 'candidate_steps']) {
+          try { db.prepare(`UPDATE ${t} SET resp_ref = 'education_team' WHERE group_id = ? AND resp_ref = 'education_head'`).run(g.id); } catch { /* table not there yet */ }
+        }
+      }
+      out.positions += seedPositions(db, { positions: list }, { groupId: g.id, log }).positions;
+    }
     setFlag(ADMISSION_POSITIONS_FLAG, '1');
   }
-  if (!getFlag(ADMISSION_ASSIGN_FLAG) && fs.existsSync(assignmentsFile) && db.prepare('SELECT 1 FROM groups WHERE id = ?').get(groupId)) {
+  if ((!getFlag(ADMISSION_ASSIGN_FLAG) || !getFlag(ADMISSION_V2_FLAG)) && fs.existsSync(assignmentsFile) && db.prepare('SELECT 1 FROM groups WHERE id = ?').get(groupId)) {
     const data = JSON.parse(fs.readFileSync(assignmentsFile, 'utf8'));
     const members = db.prepare('SELECT id, name FROM members WHERE group_id = ? AND active = 1').all(groupId);
     const insAssign = db.prepare('INSERT OR IGNORE INTO member_positions (member_id, position_id, group_id, is_head) VALUES (?, ?, ?, ?)');
@@ -381,7 +397,12 @@ function seedAdmissionPositions(db, positionsFile, assignmentsFile, { getFlag, s
     }
     if (out.unmatched.length) log('[Positions] admission: not matched (not guessed): ' + out.unmatched.map(a => `${a.name_ru || a.surname} → ${a.position} (${a.reason})`).join('; '));
     setFlag(ADMISSION_ASSIGN_FLAG, '1');
+    if (!getFlag(ADMISSION_V2_FLAG)) {
+      const put = db.prepare('INSERT OR IGNORE INTO group_settings (group_id, key, value) VALUES (?, ?, ?)');
+      for (const [k, v] of Object.entries(data.settings || {})) put.run(groupId, k, String(v));
+    }
   }
+  setFlag(ADMISSION_V2_FLAG, '1');
   return out;
 }
 

@@ -45,10 +45,10 @@
       "admission": true
     },
     {
-      "key": "education_head",
-      "he": "אחראי/ת חינוך",
-      "ru": "Глава обучения",
-      "en": "Education head",
+      "key": "education_team",
+      "he": "צוות חינוך",
+      "ru": "Команда обучения",
+      "en": "Education team",
       "grants_admin": false,
       "admission": true
     },

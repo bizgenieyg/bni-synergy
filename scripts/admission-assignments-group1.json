@@ -1,5 +1,5 @@
 {
-  "source": "Task 20 (Yuri, 2026-12): who holds the new admission positions in group 1. Matched by the Russian name from `members` (exact), or by surname when only a surname is given; nobody is guessed - what does not match exactly ONE active member goes to the log. Existing positions of these members stay.",
+  "source": "Task 20 (Yuri, 2026-12): who holds the admission positions in group 1 + the settings of group 1. Matched by the Russian name from `members` (exact), or by surname when only a surname is given; nobody is guessed - what does not match exactly ONE active member goes to the log. Existing positions of these members stay.",
   "assignments": [
     {
       "position": "admission_committee",
@@ -11,8 +11,9 @@
       "name_ru": "Александр Кудинов"
     },
     {
-      "position": "education_head",
-      "name_ru": "Елена Смолкина"
+      "position": "education_team",
+      "name_ru": "Елена Смолкина",
+      "is_head": true
     },
     {
       "position": "presentation_curator",
@@ -30,5 +31,8 @@
       "position": "admission_coordinator",
       "name_ru": "Лора Блантер"
     }
-  ]
+  ],
+  "settings": {
+    "admission_application_url": "https://bni.co.il/iw/applicationregistration?chapterId=42962"
+  }
 }

@@ -223,7 +223,7 @@ async function createGuestAndNotify(f, { group, inviter }, deps) {
   if (deps.isPast && deps.isPast(meetingDate, group)) {
     return { status: 'skipped_past', reason: 'meeting date is in the past', parsedJson: JSON.stringify(base), groupId: group.id };
   }
-  const existing = phone ? db.findGuestByDatePhone(meetingDate, phone, group.id) : db.findGuestByDateName(meetingDate, f.name, group.id);
+  const existing = db.findGuestByLetter(meetingDate, phone, f.name, group.id);
   if (existing) return { status: 'duplicate', guestId: existing.id, reason: 'guest already exists', parsedJson: JSON.stringify(base), groupId: group.id };
 
   const token = crypto.randomBytes(12).toString('hex');
