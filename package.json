@@ -22,7 +22,6 @@
     "dotenv": "^16.4.0",
     "express": "^4.19.0",
     "framer-motion": "^12.36.0",
-    "googleapis": "^144.0.0",
     "i18next": "^25.8.18",
     "lucide-react": "^0.577.0",
     "mailauth": "4.13.3",

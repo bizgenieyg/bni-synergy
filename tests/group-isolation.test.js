@@ -79,7 +79,7 @@ test('GUARD: no group data (names, addresses, links, phones, meeting time) is ha
 });
 
 test('the PayBox webhook and its secrets are gone from the repository', () => {
-  const files = [...codeFiles(), 'README.md', 'services/groupsMigration.js', 'scripts/import-guests.js'];
+  const files = [...codeFiles(), 'README.md', 'services/groupsMigration.js'];
   const bad = [];
   for (const f of files) {
     const text = fs.readFileSync(path.join(ROOT, f), 'utf8');
@@ -89,10 +89,10 @@ test('the PayBox webhook and its secrets are gone from the repository', () => {
   assert.ok(!require('../services/authGuard').PUBLIC_ROUTES.some(r => /paybox/i.test(r.path)));
 });
 
-test('Google Sheets is still called by registration, so it stays; its ID is only a group setting (no hard-coded sheet)', () => {
-  const imp = fs.readFileSync(path.join(ROOT, 'scripts/import-guests.js'), 'utf8');
-  assert.ok(!/1QIDMc/.test(imp));
-  assert.match(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8'), /sheets\.appendGuest/);
+test('Google Sheets is gone: no module, no dependency, no call from the server', () => {
+  assert.ok(!fs.existsSync(path.join(ROOT, 'services/sheets.js')));
+  assert.ok(!('googleapis' in require(path.join(ROOT, 'package.json')).dependencies));
+  assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8'), /sheets\.|googleapis/);
 });
 
 // ─── Settings isolation ───────────────────────────────────────────────────────
@@ -102,7 +102,7 @@ test('settings: changing every setting of group A leaves group B untouched', () 
   groups.updateGroup(A, { name: 'A changed', address: 'Somewhere', waze_url: 'https://waze.com/a', zoom_url: 'https://zoom.us/a',
     payment_url: 'https://pay/a', payment_amount: 55, meeting_weekday: 3, meeting_time: '18:00', meeting_type: 'zoom',
     default_language: 'he', facebook_url: 'https://facebook.com/a', timezone: 'America/New_York', waha_session: 'a-session',
-    whatsapp_chat_id: 'a@g.us', sheet_id: 'sheet-a' });
+    whatsapp_chat_id: 'a@g.us' });
   for (const k of mig.GROUP_SETTING_KEYS) dbm.setGroupSetting(A, k, 'A-' + k);
   assert.equal(JSON.stringify([groups.getGroup(B), dbm.getGroupSettings(B)]), before);
   // and the other way round

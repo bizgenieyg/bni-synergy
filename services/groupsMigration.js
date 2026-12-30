@@ -164,7 +164,7 @@ function seedGroupOne(db, { wahaSession, paymentUrl, paymentAmount }) {
   `).run(DEFAULT_GROUP_ID, wahaSession, weekday, time,
     s('meeting_location') || '', s('meeting_waze_url') || '', s('meeting_zoom_url') || '',
     paymentUrl, paymentAmount, mt === 'zoom' ? 'zoom' : 'offline',
-    process.env.WAHA_GROUP_ID || '', process.env.GOOGLE_SHEET_ID || '', LEGACY_FACEBOOK, new Date().toISOString());
+    process.env.WAHA_GROUP_ID || '', '', LEGACY_FACEBOOK, new Date().toISOString());
   return true;
 }
 

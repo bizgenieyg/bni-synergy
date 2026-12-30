@@ -166,6 +166,9 @@
         return;
       }
 
+      // by first name, then family name (names are stored as "First Family")
+      members.sort((a, b) => String(a.name || '').trim().localeCompare(String(b.name || '').trim(), 'ru', { sensitivity: 'base' }));
+
       list.innerHTML = members.map(m => `
         <label class="member-item"
                data-id="${m.id}" data-name="${esc(m.name)}"

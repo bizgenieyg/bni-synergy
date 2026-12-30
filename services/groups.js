@@ -72,7 +72,7 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(body.waha_session))) return { error: 'waha_session: letters, digits, - and _' };
       next.waha_session = String(body.waha_session);
     }
-    for (const f of ['whatsapp_chat_id', 'sheet_id']) if (body[f] !== undefined) next[f] = String(body[f]).trim();
+    for (const f of ['whatsapp_chat_id']) if (body[f] !== undefined) next[f] = String(body[f]).trim();
     if (body.mail_names !== undefined) {
       const v = String(body.mail_names).split(',').map(s => s.trim()).filter(Boolean).join(', ');
       if (v.length > 300) return { error: 'mail_names: at most 300 characters' };
@@ -104,10 +104,10 @@ function createGroups(dbm, { now = () => new Date(), log = console.warn } = {}) 
       else return { error: 'payment_amount: whole number or empty' };
     }
     db.prepare(`UPDATE groups SET name=?, address=?, waze_url=?, zoom_url=?, payment_url=?, payment_amount=?, meeting_weekday=?, meeting_time=?,
-                meeting_type=?, default_language=?, timezone=?, waha_session=?, whatsapp_chat_id=?, sheet_id=?, facebook_url=?,
+                meeting_type=?, default_language=?, timezone=?, waha_session=?, whatsapp_chat_id=?, facebook_url=?,
                 mail_names=?, prefill_guest_form=? WHERE id=?`)
       .run(next.name, next.address, next.waze_url, next.zoom_url, next.payment_url, next.payment_amount, next.meeting_weekday, next.meeting_time,
-        next.meeting_type, next.default_language, next.timezone, next.waha_session, next.whatsapp_chat_id, next.sheet_id, next.facebook_url, next.mail_names, next.prefill_guest_form, id);
+        next.meeting_type, next.default_language, next.timezone, next.waha_session, next.whatsapp_chat_id, next.facebook_url, next.mail_names, next.prefill_guest_form, id);
     return { group: getGroup(id) };
   }
 

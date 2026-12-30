@@ -22,57 +22,7 @@ Open:
 
 ---
 
-## Step 1 — Google Service Account
-
-1. Go to [Google Cloud Console](https://console.cloud.google.com/)
-2. Create a new project (or use existing)
-3. Enable **Google Sheets API**: APIs & Services → Library → search "Sheets" → Enable
-4. Create credentials: APIs & Services → Credentials → **Create Credentials → Service Account**
-   - Name it anything (e.g. `bni-synergy`)
-   - Click **Done**
-5. Click the service account → **Keys** tab → **Add Key → Create new key → JSON**
-6. Download the JSON file — it looks like:
-   ```json
-   {
-     "type": "service_account",
-     "client_email": "bni-synergy@your-project.iam.gserviceaccount.com",
-     "private_key": "-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----\n",
-     ...
-   }
-   ```
-7. Copy `client_email` → set as `GOOGLE_SERVICE_ACCOUNT_EMAIL` in `.env`
-8. Copy `private_key` (the whole string including `-----BEGIN...-----END...`) → set as `GOOGLE_PRIVATE_KEY` in `.env`
-
-> **Tip:** Wrap the private key in double quotes in `.env` and keep the literal `\n` characters as-is — the app handles unescaping automatically.
-
----
-
-## Step 2 — Share Google Sheet
-
-1. Open the group's Google Sheet
-2. Click **Share** (top-right)
-3. Paste the service account email (from step 1)
-4. Set role: **Editor**
-5. Click **Send**
-
-The app will automatically create tabs named `DD/MM` (e.g. `09/03`) and copy headers from the most recent existing tab.
-
-**Sheet column structure (do not change):**
-
-| Col | Name | Content |
-|-----|------|---------|
-| A | ВСТРЕЧА | Left empty (filled manually) |
-| B | Способ оплаты | `онлайн` on registration; `опл,DD/MM` on payment |
-| C | № | Auto-incremented per tab |
-| D | Имя и Фамилия | `firstName lastName` |
-| E | Профессия/вид деятельности | Specialty |
-| F | Телефон | Phone |
-| G | Кто пригласил | Invited by |
-| H | Заметки | Left empty |
-
----
-
-## Step 3 — WAHA (WhatsApp API)
+## Step 1 — WAHA (WhatsApp API)
 
 Run WAHA with Docker:
 
@@ -98,7 +48,7 @@ WAHA_SESSION=bni-synergy
 
 ---
 
-## Step 4 — Deploy to Railway
+## Step 2 — Deploy to Railway
 
 1. Push code to GitHub
 2. Go to [railway.app](https://railway.app) → New Project → Deploy from GitHub
@@ -118,9 +68,6 @@ WAHA_SESSION=bni-synergy
 |---|---|
 | `PORT` | Server port (default: `3000`) |
 | `NEXT_MEETING_DATE` | Current meeting date in `DD/MM` format (e.g. `09/03`) |
-| `GOOGLE_SHEET_ID` | Read once by the DB migration into group 1 (`groups.sheet_id`); afterwards the sheet is a group setting |
-| `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Service account email |
-| `GOOGLE_PRIVATE_KEY` | Private key from service account JSON |
 | `WAHA_URL` | WAHA server URL (default: `http://localhost:3001`) |
 | `MAIL_INTAKE_TEST_PHONE` | Phone that receives BNI Connect letter messages for groups with `groups.test_mode = 1` (switch in the owner panel, group card; group 1 stays on): both messages go there with a service line. Groups with `test_mode = 0` are live |
 | `WAHA_SESSION` | WAHA session name (default: `default`) |

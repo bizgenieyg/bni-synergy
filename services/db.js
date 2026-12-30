@@ -279,10 +279,6 @@ function findDuplicateGuest(meetingDate, phone, name, groupId = DEFAULT_GROUP) {
   ).get(meetingDate, normalizedPhone, name.trim(), groupId) || null;
 }
 
-function updateSheetRow(id, sheetRow) {
-  db.prepare('UPDATE guests SET sheetRow = ? WHERE id = ?').run(sheetRow, id);
-}
-
 function updateGuestSpecialty(id, specialty) {
   db.prepare('UPDATE guests SET specialty = ? WHERE id = ?').run((specialty || '').trim(), id);
 }
@@ -1128,7 +1124,6 @@ module.exports = {
   setGuestConsent,
   getGuestByPrefillToken,
   updateGuestFromForm,
-  updateSheetRow,
   updateGuestSpecialty,
   markWaSent,
   markPaid,

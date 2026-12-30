@@ -235,12 +235,6 @@ async function createGuestAndNotify(f, { group, inviter }, deps) {
     needsReview: f.type && f.type !== 'אורח' && !isSub ? 1 : 0,
     groupId: group.id, invitedByMemberId: inviter.candidate ? null : inviter.id, invitedByCandidateId: inviter.candidate ? inviter.id : null, prefillToken: token,
   });
-  const created = { id, name: f.name, phone, specialty: f.profession, invitedBy: inviter.name, meetingDate, email, isSub, groupId: group.id };
-  if (deps.afterCreate) {
-    try { Promise.resolve(deps.afterCreate(created)).catch(err => console.error('[MailIntake] afterCreate failed:', err.message)); }
-    catch (err) { console.error('[MailIntake] afterCreate failed:', err.message); }
-  }
-
   const memberFirst = inviter.name.trim().split(/\s+/)[0];
   let texts = [
     deps.buildNotice({ memberName: memberFirst, guestName: f.name, meetingDate, groupId: group.id }),

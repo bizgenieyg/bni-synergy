@@ -17,7 +17,6 @@ const multer               = require('multer');
 const cron                 = require('node-cron');
 
 const db       = require('./services/db');
-const sheets   = require('./services/sheets');
 const whatsapp = require('./services/whatsapp');
 const mailIntake = require('./services/mailIntake');
 const { computeVisitCounts } = require('./services/visitCounts');
@@ -522,11 +521,6 @@ app.post('/api/register', async (req, res) => {
       groupId: gid, invitedByMemberId, invitedByCandidateId, consentAt, consentVersion: CONSENT_VERSION,
     });
 
-    // 2. Google Sheets — non-blocking (a guest from a letter already has its row)
-    const paymentMethod = isSub ? `замена за ${invitedBy || '—'}` : 'онлайн';
-    sheets.appendGuest({ name, phone, specialty, invitedBy, meetingDate, paymentMethod, email: email || '', sheetId: (groups.getGroup(gid) || {}).sheet_id })
-      .then(sheetRow => { if (sheetRow) db.updateSheetRow(id, sheetRow); })
-      .catch(err => console.error('[Sheets] appendGuest failed:', err.message));
   }
   const msgGuest = { id, phone, consent_at: consentAt };   // what the WhatsApp layer checks before any message to a guest
 
@@ -577,18 +571,6 @@ function isMeetingInPast(ddmmyy, group) {
   return meeting < today;
 }
 
-// A guest created from a letter: the only automatic side effect is the Google Sheets row (if the group has one).
-// The guest himself is NOT written to: he consents in the form first (see whatsapp.sendToGuest).
-function onIntakeGuestCreated(g) {
-  return sheets.appendGuest({
-    name: g.name, phone: g.phone, specialty: g.specialty, invitedBy: g.invitedBy, meetingDate: g.meetingDate,
-    paymentMethod: g.isSub ? `замена за ${g.invitedBy || '—'}` : 'онлайн', email: g.email,
-    sheetId: (groups.getGroup(g.groupId) || {}).sheet_id,
-  })
-    .then(sheetRow => { if (sheetRow) db.updateSheetRow(g.id, sheetRow); })
-    .catch(err => console.error('[Sheets] appendGuest (mail intake) failed:', err.message));
-}
-
 function isLocalIntakeRequest(req) {
   const ip = req.socket.remoteAddress;
   const loopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
@@ -608,7 +590,6 @@ function mailIntakeDeps() {
   return {
     db, groups,
     defaultGroupId: GROUP1,
-    afterCreate: onIntakeGuestCreated,
     nextMeetingDate: gid => meetingDateFor(gid),
     // groups.test_mode (group 1 only, no UI): both messages go to this phone with a service line
     testPhone: () => process.env.MAIL_INTAKE_TEST_PHONE || '',
@@ -720,11 +701,6 @@ app.put('/api/guests/:id/paid', (req, res) => {
   if (!guest) return res.status(404).json({ error: 'Гость не найден' });
 
   db.markPaid(guest.id);
-
-  if (guest.sheetRow) {
-    sheets.markPaid(guest.meetingDate, guest.sheetRow, (groups.getGroup(guest.group_id) || {}).sheet_id)
-      .catch(err => console.error('[Sheets] markPaid failed:', err.message));
-  }
 
   res.json({ success: true });
 });
