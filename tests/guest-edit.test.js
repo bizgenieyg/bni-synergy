@@ -142,7 +142,7 @@ const GUEST = { name: 'Letter Guest', company: 'Test Ltd', profession: 'Диза
 const letter = over => buildMail({ html: bniHtml({ ...GUEST, ...over }), messageId: `edit${++n}@test` });
 
 test('a repeated BNI letter does not overwrite or duplicate the record that an admin corrected (phone, name, profession, e-mail)', async () => {
-  db.db.prepare('UPDATE groups SET test_mode = 0 WHERE id = ?').run(A);
+  db.db.prepare('UPDATE groups SET test_mode = 0, prefill_guest_form = 1 WHERE id = ?').run(A);
   const first = await intake.handleIncomingMail(await letter({}), deps);
   assert.equal(first.status, 'created', JSON.stringify(first));
   const id = first.guestId;

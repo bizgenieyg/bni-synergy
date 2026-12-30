@@ -31,6 +31,7 @@ const C = mk('Gamma Group', 'gamma', 'Gamma Group', 'setup');          // not ac
 const D1 = mk('Twin One', 'twin1', 'Twin Name');
 const D2 = mk('Twin Two', 'twin2', 'twin   name');                    // the same name after normalisation
 
+db.db.prepare('UPDATE groups SET prefill_guest_form = 1').run();                // "use the data of the letter" is on
 const member = (name, name_he, phone, groupId) => db.insertMember({ name, name_he, phone, groupId });
 member('Артур Блаер', 'עו"ד ארתור בלאייר', '0501110001', A);
 const ART = db.db.prepare("SELECT * FROM members WHERE name = 'Артур Блаер' AND group_id = ?").get(A);
@@ -202,6 +203,18 @@ test('past meeting date: nothing is created or sent', async () => {
   const n0 = sent.length;
   const out = await run(await letter({ groupName: 'BNI Synergy', invitedBy: LONELY.A, name: 'Past Guest', phones: '0545551310', date: '01/01/2020' }));
   assert.equal(out.status, 'skipped_past'); assert.equal(sent.length, n0);
+});
+
+test('"use the data of the letter" off: the letter is ignored - no guest, no messages, not in the review queue (also when the inviter is unknown)', async () => {
+  const g0 = guests().length, q0 = queue().length, n0 = sent.length;
+  db.db.prepare('UPDATE groups SET prefill_guest_form = 0 WHERE id = ?').run(A);
+  try {
+    for (const over of [{ invitedBy: LONELY.A, name: 'Off Guest', phones: '0545551320' }, { invitedBy: 'לא קיים', name: 'Off Unknown', phones: '0545551321' }]) {
+      const out = await run(await letter({ groupName: 'BNI Synergy', ...over }));
+      assert.equal(out.status, 'data_off', JSON.stringify(out));
+    }
+    assert.equal(guests().length, g0); assert.equal(queue().length, q0); assert.equal(sent.length, n0);
+  } finally { db.db.prepare('UPDATE groups SET prefill_guest_form = 1 WHERE id = ?').run(A); }
 });
 
 test('forged / foreign mail: nothing created', async () => {

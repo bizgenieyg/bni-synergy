@@ -457,7 +457,7 @@ test('mail parsing: the inviter is looked for among the members AND the candidat
   const sentSeq = [];
   const deps = { db: dbm, groups, resolver: makeResolver(['bniconnectglobal.com']), defaultGroupId: w.gid, nextMeetingDate: () => '14/12/26', testPhone: () => '', isPast: () => false,
     sendSequence: async (gid, to, texts) => { sentSeq.push({ to, texts }); }, buildNotice: g => `N:${g.guestName}`, buildInvite: g => `I:${g.name}`, afterCreate: () => {} };
-  groups.updateGroup(w.gid, { mail_names: groups.getGroup(w.gid).name });
+  groups.updateGroup(w.gid, { mail_names: groups.getGroup(w.gid).name, prefill_guest_form: 1 });
   let k = 0;
   const html = (inviter, name) => bniHtml({ name, company: 'T', profession: 'Дизайнер', phones: `054555${String(1000 + (++k) + seq)} (נייד)`, email: 'g@example.test', type: 'אורח', date: '14/12/2026', invitedBy: inviter, groupName: groups.getGroup(w.gid).name });
   const out = await intake.handleIncomingMail(await buildMail({ html: html('דוד קנדידט', 'Гость Кандидата'), messageId: `c${seq}@test` }), deps);

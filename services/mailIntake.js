@@ -283,9 +283,13 @@ async function processGuestMail(parsed, deps) {
       profession: f.profession, company: f.company, email: f.email, type: f.type, meetingDates: f.meetingDates,
     }),
   });
+  const r = routeLetter(f, deps);
+  // The group switched "use the data of the letter" off: nothing is created or sent, and it is not an error,
+  // so the letter does not go to the review queue either. A letter whose group is unknown is still queued.
+  const known = r.group || (r.groupId && deps.groups.listGroups().find(g => g.id === r.groupId));
+  if (known && !known.prefill_guest_form) return { status: 'data_off', groupId: known.id };
   if (!f.name) return queued('no_guest_name');
   if (f.meetingDates.length > 1) return queued('multiple_dates');
-  const r = routeLetter(f, deps);
   if (!r.ok) return queued(r.reason, r.groupId);
   if (r.legacy) console.warn('[MailIntake] old letter format: group assumed (no group name in the letter)');
   return createGuestAndNotify(f, r, deps);
